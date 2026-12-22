@@ -328,7 +328,7 @@ try {
         q('DELETE FROM app_login_tokens WHERE expires_at < ?', [$now]);
         $row = $token !== '' ? q('SELECT token, admin_id, expires_at FROM app_login_tokens WHERE token = ?', [$token])->fetch() : null;
         if (!$row || (int)$row['expires_at'] < $now) {
-            header('Location: /admin/?auth_error=invalid_state', true, 302);
+            header('Location: /app/index.html?auth_error=invalid_state', true, 302);
             exit;
         }
         q('DELETE FROM app_login_tokens WHERE token = ?', [$token]);
@@ -338,7 +338,7 @@ try {
         if (empty($_SESSION['csrf'])) {
             $_SESSION['csrf'] = bin2hex(random_bytes(24));
         }
-        header('Location: /admin/', true, 302);
+        header('Location: /app/index.html', true, 302);
         exit;
     }
 
@@ -442,6 +442,106 @@ try {
                 'recent_bookings' => $recentBookings,
                 'mail_configured' => $mailPassSet,
                 'google_configured' => trim(get_setting('google_api_key')) !== '',
+            ]);
+        }
+
+        // Interactive Reports & Slicers dataset
+        if ($route === 'admin/reports' && $method === 'GET') {
+            $today = date('Y-m-d');
+            $bookings = q('SELECT id, ref, customer_name, service_type, work_date, preferred_date, quoted_amount, status, created_at FROM bookings ORDER BY created_at DESC')->fetchAll();
+            $quotes = q('SELECT id, quote_number, booking_id, customer_name, job_title, issue_date, valid_until, work_date, total, status, accepted_at, created_at FROM quotes ORDER BY issue_date DESC, id DESC')->fetchAll();
+            $invoices = q('SELECT id, invoice_number, booking_id, quote_id, token, customer_name, customer_email, customer_phone, job_title, issue_date, due_date, subtotal, vat_amount, total, amount_paid, status, paid_at, created_at FROM invoices ORDER BY issue_date DESC, id DESC')->fetchAll();
+            $payments = q('SELECT id, invoice_id, amount, method, paid_date, reference, created_at FROM invoice_payments ORDER BY paid_date DESC, id DESC')->fetchAll();
+
+            $bookingService = [];
+            $servicesSet = [];
+            $customersSet = [];
+            foreach ($bookings as $bk) {
+                $svc = trim((string)($bk['service_type'] ?? '')) ?: 'Plastering';
+                $bookingService[(int)$bk['id']] = $svc;
+                $servicesSet[$svc] = true;
+                $cn = trim((string)($bk['customer_name'] ?? ''));
+                if ($cn !== '') $customersSet[$cn] = true;
+            }
+
+            $quoteBooking = [];
+            foreach ($quotes as &$qr) {
+                $bid = (int)($qr['booking_id'] ?? 0);
+                if ($bid > 0) $quoteBooking[(int)$qr['id']] = $bid;
+                $qr['service_type'] = $bid > 0 && isset($bookingService[$bid]) ? $bookingService[$bid] : 'Plastering';
+                $qr['total'] = round((float)$qr['total'], 2);
+                $servicesSet[$qr['service_type']] = true;
+                $cn = trim((string)($qr['customer_name'] ?? ''));
+                if ($cn !== '') $customersSet[$cn] = true;
+            }
+            unset($qr);
+
+            $payMethodsByInv = [];
+            foreach ($payments as $p) {
+                $iid = (int)$p['invoice_id'];
+                $m = trim((string)$p['method']) ?: 'Bank transfer';
+                $payMethodsByInv[$iid][$m] = true;
+            }
+
+            $invById = [];
+            foreach ($invoices as &$inv) {
+                $iid = (int)$inv['id'];
+                $bid = (int)($inv['booking_id'] ?? 0);
+                if ($bid <= 0 && !empty($inv['quote_id']) && isset($quoteBooking[(int)$inv['quote_id']])) {
+                    $bid = $quoteBooking[(int)$inv['quote_id']];
+                }
+                $svc = $bid > 0 && isset($bookingService[$bid]) ? $bookingService[$bid] : 'Plastering';
+                $total = round((float)$inv['total'], 2);
+                $paid = round((float)$inv['amount_paid'], 2);
+                $bal = round(max(0.0, $total - $paid), 2);
+                if ($bal <= 0.004) {
+                    $compStatus = 'paid';
+                } elseif (!empty($inv['due_date']) && $inv['due_date'] < $today) {
+                    $compStatus = 'overdue';
+                } elseif ($paid > 0.004) {
+                    $compStatus = 'part_paid';
+                } else {
+                    $compStatus = 'unpaid';
+                }
+
+                $inv['service_type'] = $svc;
+                $inv['total'] = $total;
+                $inv['amount_paid'] = $paid;
+                $inv['balance'] = $bal;
+                $inv['computed_status'] = $compStatus;
+                $inv['payment_methods'] = array_keys($payMethodsByInv[$iid] ?? []);
+                $inv['view_url'] = '/view.php?type=invoice&token=' . rawurlencode((string)$inv['token']);
+                $inv['pdf_url'] = '/api/pdf?type=invoice&token=' . rawurlencode((string)$inv['token']);
+
+                $servicesSet[$svc] = true;
+                $cn = trim((string)($inv['customer_name'] ?? ''));
+                if ($cn !== '') $customersSet[$cn] = true;
+                $invById[$iid] = $inv;
+            }
+            unset($inv);
+
+            foreach ($payments as &$p) {
+                $inv = $invById[(int)$p['invoice_id']] ?? null;
+                $p['amount'] = round((float)$p['amount'], 2);
+                $p['invoice_number'] = $inv ? $inv['invoice_number'] : '';
+                $p['customer_name'] = $inv ? $inv['customer_name'] : '';
+                $p['service_type'] = $inv ? $inv['service_type'] : 'Plastering';
+            }
+            unset($p);
+
+            $services = array_keys($servicesSet);
+            natcasesort($services);
+            $customerNames = array_keys($customersSet);
+            natcasesort($customerNames);
+
+            json_out([
+                'bookings' => $bookings,
+                'quotes' => $quotes,
+                'invoices' => $invoices,
+                'payments' => $payments,
+                'services' => array_values($services),
+                'customers' => array_values($customerNames),
+                'today' => $today,
             ]);
         }
 

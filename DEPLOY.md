@@ -79,13 +79,13 @@ So John can log into `/admin/` with one tap using `Johnkildunne@gmail.com`:
 
 ---
 
-## 5c. Install John's Android App (APK)
-The dedicated Android app (`JohnKildunnePlastering.apk`, built from `android/`) gives John a one-tap phone app for bookings, calendar, customers, before/after job photos, and sending numbered invoices with his bank details straight to WhatsApp or email:
+## 5c. Install John's Standalone Android App (APK v1.1.0)
+The dedicated Android app (`JohnKildunnePlastering.apk`, built from `android/`) loads the standalone mobile app at `/app/index.html` with a slide-out cheeseburger menu, Android 15 safe-area insets (so the status bar clock/icons and bottom buttons never overlap), customer sorting/filters, interactive **Reports & Slicers**, before/after job photos, and numbered invoices with bank details:
 1. On John's Android phone, download the latest APK either directly from:
    `https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk`
-   or by opening `/admin/` → **Settings** → **Download Android APK**.
-2. Tap the downloaded `JohnKildunnePlastering.apk` file. If Android asks, tap **Settings** → turn on **Allow from this source** ("Install unknown apps") once, then tap **Install**.
-3. Open **John Kildunne** from the home screen and tap **Sign in with Google** (`Johnkildunne@gmail.com` only — opens Chrome for secure Google login and automatically returns to the app via `jkpadmin://auth`).
+   or by opening `/admin/` (or `/app/index.html`) → **Settings** → **Download Android APK**.
+2. Tap the downloaded `JohnKildunnePlastering.apk` file. If Android asks, tap **Settings** → turn on **Allow from this source** ("Install unknown apps") once, then tap **Install** (upgrades v1.0.0 in place with the same signing key).
+3. Open **John Kildunne** from the home screen and tap **Sign in with Google** (`Johnkildunne@gmail.com` only — opens Chrome for secure Google login and automatically returns to the standalone app via `jkpadmin://auth`).
 4. When prompted, tap **Allow** for:
    - **Contacts** — lets John tap **Phone Contacts** to pull customer names, phone numbers, emails, and addresses straight from his phone.
    - **Camera** — lets John snap **Before** photos for quotes and **After** photos when closing off finished jobs.

@@ -1,0 +1,40 @@
+/* Standalone App Shell overrides (/app/index.html & Android APK) */
+body[data-standalone="1"] {
+  background: var(--plaster-50);
+  -webkit-tap-highlight-color: rgba(214, 154, 32, 0.22);
+}
+
+body[data-standalone="1"] .shell {
+  grid-template-columns: 1fr;
+}
+
+body[data-standalone="1"] .sidebar {
+  display: none !important;
+}
+
+body[data-standalone="1"] .mobile-topbar {
+  display: flex !important;
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+body[data-standalone="1"] .main {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 14px calc(56px + env(safe-area-inset-bottom));
+}
+
+body[data-standalone="1"] .boot-screen {
+  background: linear-gradient(155deg, var(--green-950), var(--green-900));
+  color: var(--gold-400);
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+}
+
+@media (min-width: 720px) {
+  body[data-standalone="1"] .main {
+    padding: 22px 24px calc(64px + env(safe-area-inset-bottom));
+  }
+}

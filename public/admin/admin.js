@@ -15,15 +15,30 @@ const state = {
   dashboard: null,
   customers: [],
   customerSearch: '',
+  customerSort: 'name_asc',
+  customerFilter: 'all',
   bookings: [],
   quotes: [],
   invoices: [],
   photos: [],
   reviewsData: null,
   settingsData: null,
+  reportsData: null,
+  reportSlicers: {
+    range: 'all',
+    from: '',
+    to: '',
+    service: 'all',
+    status: 'all',
+    customer: 'all',
+    method: 'all',
+    expanded: true,
+  },
+  drawerOpen: false,
 };
 
 const isAndroidApp = () => typeof window.JKPAndroid !== 'undefined';
+const isStandaloneMode = () => document.body?.dataset?.standalone === '1' || isAndroidApp();
 
 function pickPhoneContact(onPicked) {
   if (isAndroidApp() && typeof window.JKPAndroid.pickPhoneContact === 'function') {
@@ -146,8 +161,9 @@ function toast(msg) {
 }
 
 async function api(path, opts = {}) {
+  const method = (opts.method || 'GET').toUpperCase();
   const headers = { ...(opts.headers || {}) };
-  if (state.csrf) headers['X-CSRF-Token'] = state.csrf;
+  if (state.csrf && method !== 'GET' && method !== 'HEAD') headers['X-CSRF-Token'] = state.csrf;
   let body = opts.body;
   if (body && !(body instanceof FormData) && typeof body === 'object') {
     headers['Content-Type'] = 'application/json';
@@ -188,7 +204,7 @@ function closeModal() { modalRoot.innerHTML = ''; }
 
 async function boot() {
   const hash = location.hash.replace('#', '');
-  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'gallery', 'reviews', 'settings'].includes(hash)) {
+  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'reports', 'gallery', 'reviews', 'settings'].includes(hash)) {
     state.tab = hash;
   }
   try {
@@ -218,6 +234,7 @@ const GOOGLE_G_SVG = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidde
 
 function renderAuth() {
   const isSetup = !state.hasAdmin;
+  const standalone = isStandaloneMode();
   const params = new URLSearchParams(location.search);
   const authErrCode = params.get('auth_error');
   const authErrMsgs = {
@@ -250,7 +267,7 @@ function renderAuth() {
           <img src="/assets/logo-sm.png" alt="John Kildunne Plastering">
           <div>
             <h1>John Kildunne</h1>
-            <span>${isSetup ? 'First-Time Admin Setup' : 'Admin Portal Login'}</span>
+            <span>${standalone ? (isSetup ? 'First-Time App Setup' : 'Business App Login') : (isSetup ? 'First-Time Admin Setup' : 'Admin Portal Login')}</span>
           </div>
         </div>
         ${errBanner}
@@ -266,7 +283,7 @@ function renderAuth() {
           <button type="submit" class="btn btn-green" style="width:100%;padding:12px">${isSetup ? 'Create Admin Account & Open Dashboard' : 'Sign In'}</button>
         </form>
         ${googleHint}
-        <p style="text-align:center;margin:16px 0 0;font-size:0.84rem"><a href="/">&larr; Back to website</a></p>
+        ${isAndroidApp() ? '' : `<p style="text-align:center;margin:16px 0 0;font-size:0.84rem"><a href="/">&larr; Back to website</a></p>`}
       </div>
     </div>`;
 
@@ -297,36 +314,103 @@ function renderAuth() {
   });
 }
 
-/* ---------- Shell & Navigation ---------- */
+/* ---------- Shell & Navigation (Cheeseburger Slide-Out Drawer) ---------- */
 
 const NAV = [
-  ['dashboard', 'Dashboard'],
-  ['calendar', 'Calendar'],
-  ['bookings', 'Bookings & Visits'],
-  ['customers', 'Customers'],
-  ['quotes', 'Quotes'],
-  ['invoices', 'Invoices'],
-  ['gallery', 'Gallery Photos'],
-  ['reviews', 'Google Reviews'],
-  ['settings', 'Settings & SEO'],
+  ['dashboard', 'Dashboard', '🏠'],
+  ['calendar', 'Work Calendar', '📅'],
+  ['bookings', 'Bookings & Visits', '📋'],
+  ['customers', 'Customers', '👥'],
+  ['quotes', 'Quotes', '📝'],
+  ['invoices', 'Invoices', '💷'],
+  ['reports', 'Reports & Slicers', '📊'],
+  ['gallery', 'Gallery Photos', '📷'],
+  ['reviews', 'Google Reviews', '⭐'],
+  ['settings', 'Settings & Bank', '⚙️'],
 ];
 
+const BURGER_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`;
+
+function getTabLabel(tab) {
+  const found = NAV.find(([id]) => id === tab);
+  return found ? found[1] : 'Dashboard';
+}
+
+function openDrawer() {
+  state.drawerOpen = true;
+  document.getElementById('nav-drawer')?.classList.add('open');
+  document.getElementById('nav-drawer-backdrop')?.classList.add('open');
+  document.getElementById('burger-btn')?.setAttribute('aria-expanded', 'true');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeDrawer() {
+  state.drawerOpen = false;
+  document.getElementById('nav-drawer')?.classList.remove('open');
+  document.getElementById('nav-drawer-backdrop')?.classList.remove('open');
+  document.getElementById('burger-btn')?.setAttribute('aria-expanded', 'false');
+  document.body.style.overflow = '';
+}
+
+function openQuickAddModal() {
+  openModal(
+    'Quick Add',
+    `<div class="quick-add-grid">
+      <button type="button" class="quick-add-tile" id="qa-job"><span>📋</span><strong>Add Job / Booking</strong><small>Schedule work or visit</small></button>
+      <button type="button" class="quick-add-tile" id="qa-quote"><span>📝</span><strong>New Quote</strong><small>With m&sup2; calc &amp; photos</small></button>
+      <button type="button" class="quick-add-tile" id="qa-invoice"><span>💷</span><strong>New Invoice</strong><small>Numbered + bank details</small></button>
+      <button type="button" class="quick-add-tile" id="qa-contact"><span>📱</span><strong>Customer from Phone</strong><small>Import from contacts</small></button>
+    </div>`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Close</button>`,
+    true
+  );
+  document.getElementById('qa-job').onclick = () => { closeModal(); openManualBookingModal(); };
+  document.getElementById('qa-quote').onclick = () => { closeModal(); openDocModal('quote'); };
+  document.getElementById('qa-invoice').onclick = () => { closeModal(); openDocModal('invoice'); };
+  document.getElementById('qa-contact').onclick = () => {
+    closeModal();
+    pickPhoneContact(picked => openCustomerModal(picked, () => {
+      if (state.tab === 'customers') renderCustomers(document.getElementById('main-content'));
+    }));
+  };
+}
+
 function renderShell() {
-  const navHtml = NAV.map(([id, label]) => `
+  const navHtml = NAV.map(([id, label, icon]) => `
     <button type="button" class="nav-item ${state.tab === id ? 'active' : ''}" data-tab="${id}">
-      <span>${label}</span>
-      ${id === 'bookings' ? '<span class="nav-badge" id="badge-new" hidden>0</span>' : ''}
+      <span class="nav-item-main"><span class="nav-ico" aria-hidden="true">${icon}</span><span>${label}</span></span>
+      ${id === 'bookings' ? '<span class="nav-badge" data-badge-new hidden>0</span>' : ''}
     </button>`).join('');
 
   appEl.innerHTML = `
-    <div class="mobile-topbar">
-      <div style="display:flex;align-items:center;gap:8px">
-        <img src="/assets/logo-sm.png" width="34" height="34" style="border-radius:50%" alt="">
-        <strong style="font-family:var(--font-serif)">JKP Admin</strong>
+    <header class="mobile-topbar">
+      <button type="button" class="burger-btn" id="burger-btn" aria-label="Open menu" aria-expanded="false">
+        ${BURGER_SVG}
+        <span class="burger-dot" id="burger-dot" hidden></span>
+      </button>
+      <div class="topbar-brand">
+        <img src="/assets/logo-sm.png" width="30" height="30" alt="">
+        <strong id="topbar-title">${esc(getTabLabel(state.tab))}</strong>
       </div>
-      <a href="/" style="color:#e5ad36;font-size:0.84rem;text-decoration:none;font-weight:700">View Site</a>
-    </div>
-    <div class="mobile-nav" id="mobile-nav">${navHtml}</div>
+      <button type="button" class="topbar-add-btn" id="quick-add-btn" aria-label="Quick Add">+ New</button>
+    </header>
+
+    <div class="nav-drawer-backdrop" id="nav-drawer-backdrop"></div>
+    <aside class="nav-drawer" id="nav-drawer" aria-label="App navigation">
+      <div class="drawer-head">
+        <div class="drawer-brand">
+          <img src="/assets/logo-sm.png" width="40" height="40" alt="John Kildunne">
+          <div><strong>John Kildunne</strong><small>${isStandaloneMode() ? 'Plastering App' : 'Admin Portal'}</small></div>
+        </div>
+        <button type="button" class="drawer-close" id="drawer-close-btn" aria-label="Close menu">&times;</button>
+      </div>
+      <nav class="drawer-nav">${navHtml}</nav>
+      <div class="drawer-footer">
+        <a href="/" target="_blank" rel="noopener" class="side-link">&#8599; Open Live Website</a>
+        <button type="button" class="side-link drawer-logout" id="drawer-logout-btn">Sign Out</button>
+      </div>
+    </aside>
+
     <div class="shell">
       <aside class="sidebar">
         <a href="#dashboard" class="side-brand" data-tab="dashboard">
@@ -348,19 +432,45 @@ function renderShell() {
       switchTab(el.getAttribute('data-tab'));
     });
   });
-  document.getElementById('logout-btn').addEventListener('click', async () => {
+
+  document.getElementById('burger-btn')?.addEventListener('click', openDrawer);
+  document.getElementById('drawer-close-btn')?.addEventListener('click', closeDrawer);
+  document.getElementById('nav-drawer-backdrop')?.addEventListener('click', closeDrawer);
+  document.getElementById('quick-add-btn')?.addEventListener('click', openQuickAddModal);
+
+  const doLogout = async () => {
+    closeDrawer();
     await api('auth/logout', { method: 'POST' });
     state.admin = null;
     renderAuth();
-  });
+  };
+  document.getElementById('logout-btn')?.addEventListener('click', doLogout);
+  document.getElementById('drawer-logout-btn')?.addEventListener('click', doLogout);
+
+  window.__jkpHandleBack = () => {
+    if (modalRoot && modalRoot.innerHTML.trim() !== '') {
+      closeModal();
+      return true;
+    }
+    if (state.drawerOpen) {
+      closeDrawer();
+      return true;
+    }
+    return false;
+  };
 }
 
 async function switchTab(tab) {
+  closeDrawer();
   state.tab = tab;
   location.hash = tab;
   appEl.querySelectorAll('.nav-item').forEach(el => {
     el.classList.toggle('active', el.getAttribute('data-tab') === tab);
   });
+  const titleEl = document.getElementById('topbar-title');
+  if (titleEl) titleEl.textContent = getTabLabel(tab);
+  window.scrollTo(0, 0);
+
   const main = document.getElementById('main-content');
   main.innerHTML = '<div class="panel">Loading...</div>';
   try {
@@ -370,6 +480,7 @@ async function switchTab(tab) {
     else if (tab === 'customers') await renderCustomers(main);
     else if (tab === 'quotes') await renderQuotes(main);
     else if (tab === 'invoices') await renderInvoices(main);
+    else if (tab === 'reports') await renderReports(main);
     else if (tab === 'gallery') await renderGallery(main);
     else if (tab === 'reviews') await renderReviews(main);
     else if (tab === 'settings') await renderSettings(main);
@@ -379,10 +490,12 @@ async function switchTab(tab) {
 }
 
 function updateNewBadge(count) {
-  appEl.querySelectorAll('#badge-new').forEach(b => {
+  appEl.querySelectorAll('[data-badge-new]').forEach(b => {
     if (count > 0) { b.textContent = String(count); b.hidden = false; }
     else b.hidden = true;
   });
+  const dot = document.getElementById('burger-dot');
+  if (dot) dot.hidden = !(count > 0);
 }
 
 /* ---------- 1. Dashboard ---------- */
@@ -701,26 +814,78 @@ async function ensureCustomersLoaded() {
 
 /* ---------- 2b. Customers Contacts Directory ---------- */
 
+function fmtShortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
 async function renderCustomers(main) {
   const data = await api('admin/customers');
   state.customers = data.customers || [];
+  const thisMonth = new Date().toISOString().slice(0, 7);
+
+  const FILTER_CHIPS = [
+    ['all', 'All'],
+    ['owed', 'Owes Money'],
+    ['jobs', 'Has Jobs'],
+    ['phone', 'Has Phone'],
+    ['email', 'Has Email'],
+    ['month', 'Added This Month'],
+  ];
 
   const drawList = () => {
     const term = (state.customerSearch || '').trim().toLowerCase();
+    const flt = state.customerFilter || 'all';
+    const sortKey = state.customerSort || 'name_asc';
+
     const list = state.customers.filter(c => {
+      if (flt === 'owed' && !(Number(c.total_owed) > 0.004)) return false;
+      if (flt === 'jobs' && !(Number(c.bookings_count) > 0)) return false;
+      if (flt === 'phone' && !String(c.phone || '').trim()) return false;
+      if (flt === 'email' && !String(c.email || '').trim()) return false;
+      if (flt === 'month' && !String(c.created_at || '').startsWith(thisMonth)) return false;
       if (!term) return true;
       return [c.name, c.phone, c.email, c.address, c.postcode, c.notes].some(v => String(v || '').toLowerCase().includes(term));
     });
+
+    list.sort((a, b) => {
+      const na = String(a.name || '').toLowerCase();
+      const nb = String(b.name || '').toLowerCase();
+      const da = String(a.created_at || '');
+      const db = String(b.created_at || '');
+      switch (sortKey) {
+        case 'name_desc': return nb.localeCompare(na);
+        case 'date_desc': return db.localeCompare(da);
+        case 'date_asc': return da.localeCompare(db);
+        case 'invoiced_desc': return (Number(b.total_invoiced) || 0) - (Number(a.total_invoiced) || 0) || na.localeCompare(nb);
+        case 'owed_desc': return (Number(b.total_owed) || 0) - (Number(a.total_owed) || 0) || na.localeCompare(nb);
+        case 'jobs_desc': return (Number(b.bookings_count) || 0) - (Number(a.bookings_count) || 0) || na.localeCompare(nb);
+        case 'name_asc':
+        default: return na.localeCompare(nb);
+      }
+    });
+
+    const sumEl = document.getElementById('cust-summary');
+    if (sumEl) {
+      const totInv = list.reduce((acc, c) => acc + (Number(c.total_invoiced) || 0), 0);
+      const totOwed = list.reduce((acc, c) => acc + (Number(c.total_owed) || 0), 0);
+      sumEl.innerHTML = `Showing <strong>${list.length}</strong> of <strong>${state.customers.length}</strong> customer(s) &bull; Invoiced: <strong>${money(totInv)}</strong> &bull; Owed: <strong>${money(totOwed)}</strong>`;
+    }
+
     const wrap = document.getElementById('customers-list');
     if (!wrap) return;
     wrap.innerHTML = list.length ? list.map(c => {
       const addrFull = [c.address, c.postcode].filter(Boolean).join(', ');
       const mapUrl = addrFull ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addrFull)}` : '';
+      const addedTxt = c.created_at ? fmtShortDate(c.created_at) : '';
       return `
         <div class="job-card">
           <div class="job-top">
             <div>
               <strong style="font-size:1.05rem">${esc(c.name)}</strong>
+              ${addedTxt ? `<div style="font-size:0.78rem;color:var(--ink-500);margin-top:1px">Added ${esc(addedTxt)}</div>` : ''}
               <div class="cust-badges">
                 <span class="pill pill-draft">${c.bookings_count || 0} job(s)</span>
                 ${c.total_invoiced > 0 ? `<span class="pill pill-paid">${money(c.total_invoiced)} invoiced</span>` : ''}
@@ -745,7 +910,7 @@ async function renderCustomers(main) {
             <button class="btn btn-danger btn-sm" data-cdel="${c.id}">Delete</button>
           </div>
         </div>`;
-    }).join('') : '<div class="panel empty-state">No customers match. Tap <strong>+ Add from Phone Contacts</strong> or <strong>+ New Customer</strong> above!</div>';
+    }).join('') : '<div class="panel empty-state">No customers match your filter/search. Tap <strong>All</strong> or <strong>+ Add from Phone Contacts</strong> above!</div>';
 
     const byId = id => state.customers.find(x => x.id === Number(id));
     wrap.querySelectorAll('[data-cedit]').forEach(b => b.onclick = () => openCustomerModal(byId(b.dataset.cedit), () => renderCustomers(main)));
@@ -771,20 +936,46 @@ async function renderCustomers(main) {
 
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Customers</h1><p>Keep all customer details in one place, pull contacts straight from your phone, and create jobs or invoices in one tap.</p></div>
+      <div><h1>Customers</h1><p>Search, sort, and filter every customer contact, or import straight from your phone.</p></div>
       <div class="head-actions">
         <button class="btn btn-primary" id="cust-phone-btn">+ Add from Phone Contacts</button>
         <button class="btn btn-green" id="cust-new-btn">+ New Customer</button>
       </div>
     </div>
-    <div class="panel" style="padding:12px 16px;margin-bottom:16px">
-      <input type="search" id="cust-search" placeholder="Search name, phone, email, or postcode…" value="${esc(state.customerSearch)}" style="width:100%;padding:10px 12px;border:1.5px solid var(--plaster-300);border-radius:6px;font-size:0.95rem">
+    <div class="panel cust-controls">
+      <div class="cust-control-row">
+        <input type="search" id="cust-search" placeholder="Search name, phone, email, or postcode…" value="${esc(state.customerSearch)}">
+        <select id="cust-sort" aria-label="Sort customers">
+          <option value="name_asc" ${state.customerSort === 'name_asc' ? 'selected' : ''}>Sort: Name (A–Z)</option>
+          <option value="name_desc" ${state.customerSort === 'name_desc' ? 'selected' : ''}>Sort: Name (Z–A)</option>
+          <option value="date_desc" ${state.customerSort === 'date_desc' ? 'selected' : ''}>Sort: Date Added (Newest)</option>
+          <option value="date_asc" ${state.customerSort === 'date_asc' ? 'selected' : ''}>Sort: Date Added (Oldest)</option>
+          <option value="invoiced_desc" ${state.customerSort === 'invoiced_desc' ? 'selected' : ''}>Sort: Most Invoiced (£)</option>
+          <option value="owed_desc" ${state.customerSort === 'owed_desc' ? 'selected' : ''}>Sort: Most Owed (£)</option>
+          <option value="jobs_desc" ${state.customerSort === 'jobs_desc' ? 'selected' : ''}>Sort: Most Jobs</option>
+        </select>
+      </div>
+      <div class="slicer-chips" id="cust-filter-chips">
+        ${FILTER_CHIPS.map(([k, lbl]) => `<button type="button" class="slicer-chip ${state.customerFilter === k ? 'active' : ''}" data-cfilter="${k}">${lbl}</button>`).join('')}
+      </div>
+      <div class="cust-summary" id="cust-summary"></div>
     </div>
     <div class="job-list" id="customers-list"></div>`;
 
   document.getElementById('cust-search').addEventListener('input', e => {
     state.customerSearch = e.target.value;
     drawList();
+  });
+  document.getElementById('cust-sort').addEventListener('change', e => {
+    state.customerSort = e.target.value;
+    drawList();
+  });
+  main.querySelectorAll('[data-cfilter]').forEach(btn => {
+    btn.onclick = () => {
+      state.customerFilter = btn.dataset.cfilter;
+      main.querySelectorAll('[data-cfilter]').forEach(b => b.classList.toggle('active', b === btn));
+      drawList();
+    };
   });
   document.getElementById('cust-new-btn').onclick = () => openCustomerModal(null, () => renderCustomers(main));
   document.getElementById('cust-phone-btn').onclick = () => pickPhoneContact(picked => openCustomerModal(picked, () => renderCustomers(main)));
@@ -1628,6 +1819,485 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
   document.getElementById('doc-save-send-btn').onclick = () => saveDoc('send');
 }
 
+/* ---------- 4b. Reports & Interactive Slicers ---------- */
+
+function getRangeBounds(range, customFrom = '', customTo = '') {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth(); // 0-based
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  if (range === 'this_month') {
+    return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
+  }
+  if (range === 'last_month') {
+    return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
+  }
+  if (range === 'this_quarter') {
+    const qStart = Math.floor(m / 3) * 3;
+    return { from: iso(new Date(y, qStart, 1)), to: iso(new Date(y, qStart + 3, 0)) };
+  }
+  if (range === 'tax_year') {
+    const startYear = (m > 3 || (m === 3 && now.getDate() >= 6)) ? y : y - 1;
+    return { from: `${startYear}-04-06`, to: `${startYear + 1}-04-05` };
+  }
+  if (range === 'last_tax_year') {
+    const startYear = ((m > 3 || (m === 3 && now.getDate() >= 6)) ? y : y - 1) - 1;
+    return { from: `${startYear}-04-06`, to: `${startYear + 1}-04-05` };
+  }
+  if (range === 'this_year') {
+    return { from: `${y}-01-01`, to: `${y}-12-31` };
+  }
+  if (range === 'custom') {
+    return { from: customFrom || '', to: customTo || '' };
+  }
+  return { from: '', to: '' };
+}
+
+function downloadCsvFile(filename, csvContent) {
+  if (isAndroidApp() && typeof window.JKPAndroid.downloadCsv === 'function') {
+    window.JKPAndroid.downloadCsv(filename, csvContent);
+    toast('Preparing CSV to save or share…');
+    return;
+  }
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function renderReports(main, useCache = false) {
+  const data = (useCache && state.reportsData) ? state.reportsData : await api('admin/reports');
+  state.reportsData = data;
+  const sl = state.reportSlicers;
+
+  const DATE_PRESETS = [
+    ['all', 'All Time'],
+    ['this_month', 'This Month'],
+    ['last_month', 'Last Month'],
+    ['this_quarter', 'This Quarter'],
+    ['tax_year', 'UK Tax Year'],
+    ['last_tax_year', 'Last Tax Year'],
+    ['this_year', 'This Year'],
+    ['custom', 'Custom'],
+  ];
+
+  const STATUS_PRESETS = [
+    ['all', 'All'],
+    ['paid', 'Paid'],
+    ['unpaid', 'Unpaid / Part Paid'],
+    ['overdue', 'Overdue'],
+    ['quoted', 'Quoted'],
+    ['booked', 'Booked / Done'],
+  ];
+
+  const METHODS = ['Bank transfer', 'Cash', 'Card', 'Cheque'];
+
+  const activeCount = () => {
+    let n = 0;
+    if (sl.range !== 'all') n++;
+    if (sl.service !== 'all') n++;
+    if (sl.status !== 'all') n++;
+    if (sl.customer !== 'all') n++;
+    if (sl.method !== 'all') n++;
+    return n;
+  };
+
+  const inBounds = (dateStr, bounds) => {
+    if (!bounds.from && !bounds.to) return true;
+    const d = String(dateStr || '').slice(0, 10);
+    if (!d) return false;
+    if (bounds.from && d < bounds.from) return false;
+    if (bounds.to && d > bounds.to) return false;
+    return true;
+  };
+
+  const computeFiltered = () => {
+    const bounds = getRangeBounds(sl.range, sl.from, sl.to);
+    const invs = (data.invoices || []).filter(inv => {
+      if (!inBounds(inv.issue_date || inv.created_at, bounds)) return false;
+      if (sl.service !== 'all' && inv.service_type !== sl.service) return false;
+      if (sl.customer !== 'all' && inv.customer_name !== sl.customer) return false;
+      if (sl.method !== 'all' && !(inv.payment_methods || []).includes(sl.method)) return false;
+      if (sl.status === 'paid' && inv.computed_status !== 'paid') return false;
+      if (sl.status === 'unpaid' && !['unpaid', 'part_paid'].includes(inv.computed_status)) return false;
+      if (sl.status === 'overdue' && inv.computed_status !== 'overdue') return false;
+      if (sl.status === 'quoted' || sl.status === 'booked') return false;
+      return true;
+    });
+
+    const quotes = (data.quotes || []).filter(q => {
+      if (!inBounds(q.issue_date || q.created_at, bounds)) return false;
+      if (sl.service !== 'all' && q.service_type !== sl.service) return false;
+      if (sl.customer !== 'all' && q.customer_name !== sl.customer) return false;
+      if (sl.method !== 'all') return false;
+      if (['paid', 'unpaid', 'overdue', 'booked'].includes(sl.status)) return false;
+      return true;
+    });
+
+    const bookings = (data.bookings || []).filter(b => {
+      if (!inBounds(b.work_date || b.preferred_date || b.created_at, bounds)) return false;
+      if (sl.service !== 'all' && b.service_type !== sl.service) return false;
+      if (sl.customer !== 'all' && b.customer_name !== sl.customer) return false;
+      if (sl.method !== 'all') return false;
+      if (sl.status === 'booked' && !['booked', 'completed', 'invoiced', 'paid'].includes(b.status)) return false;
+      if (['paid', 'unpaid', 'overdue', 'quoted'].includes(sl.status)) return false;
+      return true;
+    });
+
+    const payments = (data.payments || []).filter(p => {
+      if (!inBounds(p.paid_date || p.created_at, bounds)) return false;
+      if (sl.service !== 'all' && p.service_type !== sl.service) return false;
+      if (sl.customer !== 'all' && p.customer_name !== sl.customer) return false;
+      if (sl.method !== 'all' && p.method !== sl.method) return false;
+      if (sl.status === 'unpaid' || sl.status === 'overdue' || sl.status === 'quoted' || sl.status === 'booked') return false;
+      return true;
+    });
+
+    return { bounds, invs, quotes, bookings, payments };
+  };
+
+  let lastFilteredInvs = [];
+
+  const drawResults = () => {
+    const { invs, quotes, bookings, payments } = computeFiltered();
+    lastFilteredInvs = invs;
+
+    const totalInvoiced = invs.reduce((s, i) => s + (Number(i.total) || 0), 0);
+    const totalCollected = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const totalOwed = invs.reduce((s, i) => s + (Number(i.balance) || 0), 0);
+    const overdueList = invs.filter(i => i.computed_status === 'overdue');
+    const overdueVal = overdueList.reduce((s, i) => s + (Number(i.balance) || 0), 0);
+    const totalQuoted = quotes.reduce((s, q) => s + (Number(q.total) || 0), 0);
+    const acceptedQuotes = quotes.filter(q => q.status === 'accepted' || q.accepted_at).length;
+    const convPct = quotes.length > 0 ? Math.round((acceptedQuotes / quotes.length) * 100) : 0;
+
+    // Monthly Revenue map
+    const monthMap = {};
+    const ensureM = ym => {
+      if (!monthMap[ym]) monthMap[ym] = { ym, invoiced: 0, paid: 0 };
+      return monthMap[ym];
+    };
+    invs.forEach(i => {
+      const ym = String(i.issue_date || i.created_at || '').slice(0, 7);
+      if (ym.length === 7) ensureM(ym).invoiced += Number(i.total) || 0;
+    });
+    payments.forEach(p => {
+      const ym = String(p.paid_date || p.created_at || '').slice(0, 7);
+      if (ym.length === 7) ensureM(ym).paid += Number(p.amount) || 0;
+    });
+    const months = Object.values(monthMap).sort((a, b) => a.ym.localeCompare(b.ym)).slice(-8);
+    const maxMonthVal = Math.max(1, ...months.flatMap(m => [m.invoiced, m.paid]));
+    const fmtMonthShort = ym => {
+      const [yy, mm] = ym.split('-').map(Number);
+      return new Date(yy, mm - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+    };
+
+    // Revenue by Service
+    const svcMap = {};
+    invs.forEach(i => {
+      const k = i.service_type || 'Plastering';
+      svcMap[k] = (svcMap[k] || 0) + (Number(i.total) || 0);
+    });
+    if (sl.status === 'quoted') {
+      quotes.forEach(q => {
+        const k = q.service_type || 'Plastering';
+        svcMap[k] = (svcMap[k] || 0) + (Number(q.total) || 0);
+      });
+    } else if (sl.status === 'booked') {
+      bookings.forEach(b => {
+        const k = b.service_type || 'Plastering';
+        svcMap[k] = (svcMap[k] || 0) + (Number(b.quoted_amount) || 0);
+      });
+    }
+    const svcRows = Object.entries(svcMap).sort((a, b) => b[1] - a[1]);
+    const maxSvcVal = Math.max(1, ...svcRows.map(r => r[1]));
+
+    // Payments by Method
+    const methMap = {};
+    payments.forEach(p => {
+      const k = p.method || 'Bank transfer';
+      methMap[k] = (methMap[k] || 0) + (Number(p.amount) || 0);
+    });
+    const methRows = Object.entries(methMap).sort((a, b) => b[1] - a[1]);
+    const maxMethVal = Math.max(1, ...methRows.map(r => r[1]));
+
+    // Top Customers
+    const custMap = {};
+    invs.forEach(i => {
+      const k = i.customer_name || 'Unknown';
+      if (!custMap[k]) custMap[k] = { name: k, total: 0, owed: 0, count: 0 };
+      custMap[k].total += Number(i.total) || 0;
+      custMap[k].owed += Number(i.balance) || 0;
+      custMap[k].count += 1;
+    });
+    const topCusts = Object.values(custMap).sort((a, b) => b.total - a.total).slice(0, 6);
+
+    const cntBadge = document.getElementById('slicer-count-badge');
+    if (cntBadge) {
+      const c = activeCount();
+      cntBadge.textContent = c > 0 ? `${c} active` : 'All data';
+      cntBadge.className = `pill ${c > 0 ? 'pill-new' : 'pill-draft'}`;
+    }
+
+    const out = document.getElementById('reports-output');
+    if (!out) return;
+    out.innerHTML = `
+      <div class="stats-grid">
+        <div class="stat-card"><small>Total Invoiced</small><strong>${money(totalInvoiced)}</strong><span>${invs.length} invoice(s)</span></div>
+        <div class="stat-card"><small>Collected / Paid</small><strong>${money(totalCollected)}</strong><span>${payments.length} payment(s)</span></div>
+        <div class="stat-card ${overdueList.length ? 'warn' : 'gold'}"><small>Money Owed</small><strong>${money(totalOwed)}</strong><span>${overdueList.length ? `${overdueList.length} overdue (${money(overdueVal)})` : 'Nothing overdue'}</span></div>
+        <div class="stat-card gold"><small>Total Quoted</small><strong>${money(totalQuoted)}</strong><span>${quotes.length} quote(s) &bull; ${convPct}% accepted</span></div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <h2 style="margin:0">Monthly Revenue</h2>
+          <div class="cal-legend" style="margin:0">
+            <span><i class="cal-swatch" style="background:var(--green-900)"></i>Invoiced</span>
+            <span><i class="cal-swatch" style="background:var(--gold-500)"></i>Collected</span>
+          </div>
+        </div>
+        ${months.length ? `
+          <div class="report-chart">
+            ${months.map(m => {
+              const invH = Math.max(4, Math.round((m.invoiced / maxMonthVal) * 100));
+              const paidH = Math.max(m.paid > 0 ? 4 : 0, Math.round((m.paid / maxMonthVal) * 100));
+              return `
+                <div class="chart-col">
+                  <div class="chart-val">${moneyShort(Math.max(m.invoiced, m.paid))}</div>
+                  <div class="chart-bars">
+                    <div class="bar-inv" style="height:${invH}%" title="Invoiced: ${money(m.invoiced)}"></div>
+                    <div class="bar-paid" style="height:${paidH}%" title="Collected: ${money(m.paid)}"></div>
+                  </div>
+                  <div class="chart-lbl">${esc(fmtMonthShort(m.ym))}</div>
+                </div>`;
+            }).join('')}
+          </div>` : '<div class="empty-state" style="padding:18px">No invoices or payments in this slicer range.</div>'}
+      </div>
+
+      <div class="report-two-col">
+        <div class="panel">
+          <h2 style="margin-bottom:6px">Revenue by Service</h2>
+          <p style="font-size:0.78rem;color:var(--ink-500);margin:0 0 12px">Tap a bar to slice the whole report by that service.</p>
+          ${svcRows.length ? `
+            <div class="hbar-list">
+              ${svcRows.map(([name, val]) => `
+                <button type="button" class="hbar-row ${sl.service === name ? 'active' : ''}" data-slice-svc="${esc(name)}">
+                  <div class="hbar-meta"><strong>${esc(name)}</strong><span>${money(val)}</span></div>
+                  <div class="hbar-track"><div class="hbar-fill" style="width:${Math.max(4, Math.round((val / maxSvcVal) * 100))}%"></div></div>
+                </button>`).join('')}
+            </div>` : '<div class="empty-state" style="padding:14px">No service revenue matches.</div>'}
+        </div>
+
+        <div class="panel">
+          <h2 style="margin-bottom:6px">Payments by Method</h2>
+          <p style="font-size:0.78rem;color:var(--ink-500);margin:0 0 12px">Tap a method to slice by payment type.</p>
+          ${methRows.length ? `
+            <div class="hbar-list">
+              ${methRows.map(([name, val]) => `
+                <button type="button" class="hbar-row ${sl.method === name ? 'active' : ''}" data-slice-method="${esc(name)}">
+                  <div class="hbar-meta"><strong>${esc(name)}</strong><span>${money(val)}</span></div>
+                  <div class="hbar-track"><div class="hbar-fill gold" style="width:${Math.max(4, Math.round((val / maxMethVal) * 100))}%"></div></div>
+                </button>`).join('')}
+            </div>` : '<div class="empty-state" style="padding:14px">No recorded payments match.</div>'}
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2 style="margin-bottom:6px">Top Customers</h2>
+        <p style="font-size:0.78rem;color:var(--ink-500);margin:0 0 10px">Tap any customer to slice the report to them.</p>
+        ${topCusts.length ? `
+          <div class="top-cust-list">
+            ${topCusts.map((c, idx) => `
+              <button type="button" class="top-cust-row ${sl.customer === c.name ? 'active' : ''}" data-slice-cust="${esc(c.name)}">
+                <span class="top-rank">${idx + 1}</span>
+                <span class="top-cust-info"><strong>${esc(c.name)}</strong><small>${c.count} invoice(s)${c.owed > 0.004 ? ' · ' + money(c.owed) + ' owed' : ''}</small></span>
+                <strong class="top-cust-val">${money(c.total)}</strong>
+              </button>`).join('')}
+          </div>` : '<div class="empty-state" style="padding:14px">No customer invoices match.</div>'}
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <h2 style="margin:0">Filtered Invoices (${invs.length})</h2>
+          <button type="button" class="btn btn-outline btn-sm" id="rep-export-btn2">Export CSV</button>
+        </div>
+        ${invs.length ? `
+          <div class="table-wrap"><table class="data">
+            <thead><tr><th>Invoice #</th><th>Customer</th><th>Service</th><th>Issued</th><th class="num">Total</th><th class="num">Balance</th><th>Status</th><th class="num">Docs</th></tr></thead>
+            <tbody>${invs.map(inv => `
+              <tr>
+                <td><strong>${esc(inv.invoice_number)}</strong></td>
+                <td>${esc(inv.customer_name)}</td>
+                <td>${esc(inv.service_type)}</td>
+                <td>${esc(inv.issue_date)}</td>
+                <td class="num">${money(inv.total)}</td>
+                <td class="num"><strong>${money(inv.balance)}</strong></td>
+                <td><span class="pill pill-${esc(inv.computed_status)}">${esc(statusLabel(inv.computed_status))}</span></td>
+                <td class="num">
+                  <div style="display:flex;gap:4px;justify-content:flex-end">
+                    <a class="btn btn-outline btn-sm" target="_blank" href="${esc(inv.view_url)}">View</a>
+                    <a class="btn btn-outline btn-sm" href="${esc(inv.pdf_url)}" download="Invoice-${esc(inv.invoice_number)}.pdf">PDF</a>
+                  </div>
+                </td>
+              </tr>`).join('')}
+            </tbody>
+          </table></div>` : '<div class="empty-state" style="padding:18px">No invoices match the current slicers. Try tapping <strong>Reset Slicers</strong> above.</div>'}
+      </div>`;
+
+    out.querySelectorAll('[data-slice-svc]').forEach(btn => {
+      btn.onclick = () => {
+        const val = btn.dataset.sliceSvc;
+        sl.service = sl.service === val ? 'all' : val;
+        renderReports(main, true);
+      };
+    });
+    out.querySelectorAll('[data-slice-method]').forEach(btn => {
+      btn.onclick = () => {
+        const val = btn.dataset.sliceMethod;
+        sl.method = sl.method === val ? 'all' : val;
+        renderReports(main, true);
+      };
+    });
+    out.querySelectorAll('[data-slice-cust]').forEach(btn => {
+      btn.onclick = () => {
+        const val = btn.dataset.sliceCust;
+        sl.customer = sl.customer === val ? 'all' : val;
+        renderReports(main, true);
+      };
+    });
+    document.getElementById('rep-export-btn2')?.addEventListener('click', exportCsv);
+  };
+
+  const exportCsv = () => {
+    const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Invoice #', 'Customer', 'Service', 'Job Title', 'Issue Date', 'Due Date', 'Subtotal', 'VAT', 'Total', 'Paid', 'Balance', 'Status', 'Payment Methods'],
+      ...lastFilteredInvs.map(i => [
+        i.invoice_number, i.customer_name, i.service_type, i.job_title,
+        i.issue_date, i.due_date, i.subtotal, i.vat_amount, i.total,
+        i.amount_paid, i.balance, i.computed_status, (i.payment_methods || []).join('; '),
+      ]),
+    ];
+    const csv = rows.map(r => r.map(csvEsc).join(',')).join('\r\n');
+    const fname = `jkp-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    downloadCsvFile(fname, csv);
+  };
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div><h1>Reports &amp; Slicers</h1><p>Slice revenue, quotes, unpaid balances, services, and customers in real time — including UK tax year totals.</p></div>
+      <div class="head-actions">
+        <button type="button" class="btn btn-outline" id="rep-export-btn">Export Filtered CSV</button>
+      </div>
+    </div>
+
+    <div class="panel slicers-panel">
+      <div class="slicers-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:0.95rem;color:var(--green-950)">Slicers</strong>
+          <span class="pill pill-draft" id="slicer-count-badge">All data</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-outline btn-sm" id="slicer-reset-btn">Reset Slicers</button>
+          <button type="button" class="btn btn-outline btn-sm" id="slicer-toggle-btn">${sl.expanded ? 'Hide Slicers' : 'Show Slicers'}</button>
+        </div>
+      </div>
+
+      <div id="slicers-body" ${sl.expanded ? '' : 'hidden'}>
+        <div class="slicer-group">
+          <span class="slicer-label">Date Range</span>
+          <div class="slicer-chips">
+            ${DATE_PRESETS.map(([k, lbl]) => `<button type="button" class="slicer-chip ${sl.range === k ? 'active' : ''}" data-sl-range="${k}">${lbl}</button>`).join('')}
+          </div>
+          ${sl.range === 'custom' ? `
+            <div class="form-row" style="margin-top:8px">
+              <div class="field" style="margin:0"><label>From</label><input type="date" id="sl-from" value="${esc(sl.from)}"></div>
+              <div class="field" style="margin:0"><label>To</label><input type="date" id="sl-to" value="${esc(sl.to)}"></div>
+            </div>` : ''}
+        </div>
+
+        <div class="slicer-group">
+          <span class="slicer-label">Status</span>
+          <div class="slicer-chips">
+            ${STATUS_PRESETS.map(([k, lbl]) => `<button type="button" class="slicer-chip ${sl.status === k ? 'active' : ''}" data-sl-status="${k}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="slicer-group">
+          <span class="slicer-label">Service Type</span>
+          <div class="slicer-chips">
+            <button type="button" class="slicer-chip ${sl.service === 'all' ? 'active' : ''}" data-sl-svc="all">All Services</button>
+            ${(data.services || []).map(svc => `<button type="button" class="slicer-chip ${sl.service === svc ? 'active' : ''}" data-sl-svc="${esc(svc)}">${esc(svc)}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="slicer-group">
+          <span class="slicer-label">Payment Method</span>
+          <div class="slicer-chips">
+            <button type="button" class="slicer-chip ${sl.method === 'all' ? 'active' : ''}" data-sl-method="all">All Methods</button>
+            ${METHODS.map(m => `<button type="button" class="slicer-chip ${sl.method === m ? 'active' : ''}" data-sl-method="${esc(m)}">${esc(m)}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="slicer-group" style="margin-bottom:0">
+          <span class="slicer-label">Customer</span>
+          <select id="sl-cust" style="width:100%;max-width:360px;padding:8px 10px;border:1.5px solid var(--plaster-300);border-radius:6px;font-size:0.9rem;background:#fff">
+            <option value="all">All Customers</option>
+            ${(data.customers || []).map(cn => `<option value="${esc(cn)}" ${sl.customer === cn ? 'selected' : ''}>${esc(cn)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="reports-output"></div>`;
+
+  document.getElementById('rep-export-btn').onclick = exportCsv;
+  document.getElementById('slicer-toggle-btn').onclick = () => {
+    sl.expanded = !sl.expanded;
+    document.getElementById('slicers-body').hidden = !sl.expanded;
+    document.getElementById('slicer-toggle-btn').textContent = sl.expanded ? 'Hide Slicers' : 'Show Slicers';
+  };
+  document.getElementById('slicer-reset-btn').onclick = () => {
+    Object.assign(sl, { range: 'all', from: '', to: '', service: 'all', status: 'all', customer: 'all', method: 'all' });
+    renderReports(main, true);
+  };
+  main.querySelectorAll('[data-sl-range]').forEach(b => b.onclick = () => {
+    sl.range = b.dataset.slRange;
+    renderReports(main, true);
+  });
+  document.getElementById('sl-from')?.addEventListener('change', e => { sl.from = e.target.value; drawResults(); });
+  document.getElementById('sl-to')?.addEventListener('change', e => { sl.to = e.target.value; drawResults(); });
+  main.querySelectorAll('[data-sl-status]').forEach(b => b.onclick = () => {
+    sl.status = b.dataset.slStatus;
+    main.querySelectorAll('[data-sl-status]').forEach(x => x.classList.toggle('active', x === b));
+    drawResults();
+  });
+  main.querySelectorAll('[data-sl-svc]').forEach(b => b.onclick = () => {
+    sl.service = b.dataset.slSvc;
+    main.querySelectorAll('[data-sl-svc]').forEach(x => x.classList.toggle('active', x === b));
+    drawResults();
+  });
+  main.querySelectorAll('[data-sl-method]').forEach(b => b.onclick = () => {
+    sl.method = b.dataset.slMethod;
+    main.querySelectorAll('[data-sl-method]').forEach(x => x.classList.toggle('active', x === b));
+    drawResults();
+  });
+  document.getElementById('sl-cust').addEventListener('change', e => {
+    sl.customer = e.target.value;
+    drawResults();
+  });
+
+  drawResults();
+}
+
 /* ---------- 5. Gallery Photos (Upload, Google Sync, Hide, DELETE) ---------- */
 
 async function renderGallery(main) {
@@ -1856,11 +2526,13 @@ async function renderSettings(main) {
 
     <div class="apk-card">
       <div>
-        <h2>John&rsquo;s Android App (APK)</h2>
-        <p>Install the dedicated Android app on John&rsquo;s phone for one-tap <strong>Google Sign-In</strong>, importing customers straight from <strong>Phone Contacts</strong>, snapping <strong>Before &amp; After job photos</strong>, sending numbered invoices with bank details, and sharing quote/invoice PDFs straight to WhatsApp.</p>
+        <h2>${isAndroidApp() ? `John&rsquo;s Android App (v${esc(typeof window.JKPAndroid.getAppVersion === 'function' ? window.JKPAndroid.getAppVersion() : '1.1.0')} Installed)` : 'John&rsquo;s Android App (APK)'}</h2>
+        <p>${isAndroidApp()
+          ? 'You are running the standalone Android app with <strong>Google Sign-In</strong>, <strong>Phone Contacts</strong> import, <strong>Before &amp; After job photos</strong>, numbered invoices with bank details, <strong>Reports &amp; Slicers</strong>, and WhatsApp PDF sharing.'
+          : 'Install the dedicated Android app on John&rsquo;s phone for one-tap <strong>Google Sign-In</strong>, importing customers straight from <strong>Phone Contacts</strong>, snapping <strong>Before &amp; After job photos</strong>, sending numbered invoices with bank details, <strong>Reports &amp; Slicers</strong>, and sharing PDFs straight to WhatsApp.'}</p>
       </div>
       <div class="apk-card-actions">
-        <a class="btn btn-primary" href="https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk" target="_blank" rel="noopener">Download Android APK</a>
+        <a class="btn btn-primary" href="https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk" target="_blank" rel="noopener">${isAndroidApp() ? 'Check for App Update' : 'Download Android APK'}</a>
       </div>
     </div>
 

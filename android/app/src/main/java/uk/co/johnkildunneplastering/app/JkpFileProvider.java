@@ -104,6 +104,7 @@ public class JkpFileProvider extends ContentProvider {
                 ? uri.getLastPathSegment().toLowerCase()
                 : "";
         if (name.endsWith(".pdf")) return "application/pdf";
+        if (name.endsWith(".csv")) return "text/csv";
         if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
         if (name.endsWith(".png")) return "image/png";
         if (name.endsWith(".webp")) return "image/webp";

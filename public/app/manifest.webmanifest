@@ -1,0 +1,21 @@
+{
+  "name": "John Kildunne Plastering",
+  "short_name": "John Kildunne",
+  "start_url": "/app/index.html",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#022312",
+  "theme_color": "#022312",
+  "icons": [
+    {
+      "src": "/assets/logo-sm.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/logo.png",
+      "sizes": "600x600",
+      "type": "image/png"
+    }
+  ]
+}

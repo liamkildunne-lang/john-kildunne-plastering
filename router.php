@@ -17,6 +17,11 @@ if (str_starts_with($path, '/api/')) {
     require __DIR__ . '/public/api/index.php';
     return true;
 }
+if ($path === '/app' || $path === '/app/') {
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . '/public/app/index.html');
+    return true;
+}
 if ($path === '/admin') {
     header('Location: /admin/', true, 301);
     return true;

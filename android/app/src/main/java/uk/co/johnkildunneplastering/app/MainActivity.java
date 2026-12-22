@@ -11,8 +11,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -26,6 +28,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -49,6 +53,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -57,7 +62,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     private static final String BASE_ORIGIN = "https://johnkildunneplastering.co.uk";
-    private static final String ADMIN_URL = BASE_ORIGIN + "/admin/";
+    private static final String APP_URL = BASE_ORIGIN + "/app/index.html";
     private static final String ALLOWED_HOST = "johnkildunneplastering.co.uk";
 
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -82,7 +87,18 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#04321b"));
+        root.setBackgroundColor(Color.parseColor("#022312"));
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                v.setPadding(sys.left, sys.top, sys.right, Math.max(sys.bottom, ime.bottom));
+                return WindowInsets.CONSUMED;
+            });
+        }
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#faf8f4"));
@@ -97,10 +113,22 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+            root.requestApplyInsets();
+        }
+
         configureWebView();
 
         if (!handleIncomingIntent(getIntent())) {
-            webView.loadUrl(ADMIN_URL);
+            webView.loadUrl(APP_URL);
         }
     }
 
@@ -346,7 +374,7 @@ public class MainActivity extends Activity {
         retry.setOnClickListener(v -> {
             offlineView.setVisibility(View.GONE);
             webView.setVisibility(View.VISIBLE);
-            webView.loadUrl(ADMIN_URL);
+            webView.loadUrl(APP_URL);
         });
         layout.addView(retry);
         return layout;
@@ -632,8 +660,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.getVisibility() == View.VISIBLE && webView.canGoBack()) {
-            webView.goBack();
+        if (webView != null && webView.getVisibility() == View.VISIBLE) {
+            webView.evaluateJavascript(
+                    "window.__jkpHandleBack ? window.__jkpHandleBack() : false",
+                    value -> {
+                        if ("true".equals(value)) return;
+                        if (webView.canGoBack()) webView.goBack();
+                        else finish();
+                    });
         } else {
             super.onBackPressed();
         }
@@ -645,7 +679,42 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().flush();
     }
 
+    private void shareCsvInternal(String filename, String csvContent) {
+        String safeName = sanitizeFilename(filename, "report.csv");
+        if (!safeName.toLowerCase().endsWith(".csv")) safeName += ".csv";
+        final String csvName = safeName;
+        final String body = csvContent != null ? csvContent : "";
+        new Thread(() -> {
+            try {
+                File outFile = new File(JkpFileProvider.getSharedDir(this), csvName);
+                try (FileOutputStream out = new FileOutputStream(outFile)) {
+                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                }
+                Uri contentUri = JkpFileProvider.uriForFile(csvName);
+                mainHandler.post(() -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/csv");
+                    share.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    share.setClipData(ClipData.newRawUri(csvName, contentUri));
+                    try {
+                        startActivity(Intent.createChooser(share, "Save or share " + csvName));
+                    } catch (Exception e) {
+                        toast("No app available to open CSV.");
+                    }
+                });
+            } catch (Exception e) {
+                toast("CSV export failed: " + e.getMessage());
+            }
+        }).start();
+    }
+
     public class AndroidBridge {
+        @JavascriptInterface
+        public String getAppVersion() {
+            return "1.1.0";
+        }
+
         @JavascriptInterface
         public void startGoogleSignIn() {
             mainHandler.post(MainActivity.this::startExternalGoogleSignIn);
@@ -664,6 +733,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void downloadPdf(String pdfUrl, String filename) {
             mainHandler.post(() -> downloadPdfInternal(pdfUrl, filename));
+        }
+
+        @JavascriptInterface
+        public void downloadCsv(String filename, String csvContent) {
+            shareCsvInternal(filename, csvContent);
         }
 
         @JavascriptInterface
