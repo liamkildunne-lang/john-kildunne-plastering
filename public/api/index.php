@@ -59,6 +59,9 @@ function hydrate_quote(array $row): array
     }
     $row['before_photos'] = $before;
     $row['after_photos'] = get_job_photos($bid, (int)$row['id'], 'after');
+    $inv = q('SELECT id, invoice_number, status, total, amount_paid FROM invoices WHERE quote_id = ? ORDER BY id DESC LIMIT 1', [$row['id']])->fetch();
+    $row['invoice_id'] = $inv ? (int)$inv['id'] : null;
+    $row['invoice_number'] = $inv ? (string)$inv['invoice_number'] : null;
     return $row;
 }
 
@@ -105,6 +108,11 @@ function hydrate_invoice(array $row): array
     }
     $row['view_url'] = base_url() . '/view.php?type=invoice&token=' . urlencode($row['token']);
     $row['pdf_url'] = base_url() . '/api/pdf?type=invoice&token=' . urlencode($row['token']);
+    $row['quote_number'] = null;
+    if (!empty($row['quote_id'])) {
+        $qn = q('SELECT quote_number FROM quotes WHERE id = ?', [$row['quote_id']])->fetchColumn();
+        if ($qn !== false) $row['quote_number'] = (string)$qn;
+    }
     return $row;
 }
 
@@ -1262,10 +1270,38 @@ try {
             json_out(['ok' => $mail['ok'], 'mail' => $mail, 'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch())]);
         }
 
+        if (preg_match('#^admin/quotes/(\d+)/status$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $quote = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
+            if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+            $in = json_body();
+            $status = trim((string)($in['status'] ?? ''));
+            if (!in_array($status, ['draft', 'sent', 'accepted', 'completed', 'invoiced'], true)) {
+                json_out(['error' => 'Invalid quote status.'], 422);
+            }
+            $now = date('c');
+            q('UPDATE quotes SET status = ?, updated_at = ? WHERE id = ?', [$status, $now, $id]);
+            if ($status === 'completed' && !empty($quote['booking_id'])) {
+                q("UPDATE bookings SET status = CASE WHEN status NOT IN ('invoiced','paid') THEN 'completed' ELSE status END, completed_at = COALESCE(completed_at, ?), updated_at = ? WHERE id = ?", [$now, $now, $quote['booking_id']]);
+            }
+            json_out(['ok' => true, 'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch())]);
+        }
+
         if (preg_match('#^admin/quotes/(\d+)/to-invoice$#', $route, $m) && $method === 'POST') {
             $id = (int)$m[1];
             $quote = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
             if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+            $in = json_body();
+            $existingInv = q('SELECT * FROM invoices WHERE quote_id = ? ORDER BY id DESC LIMIT 1', [$id])->fetch();
+            if ($existingInv && empty($in['force_new'])) {
+                q("UPDATE quotes SET status = 'invoiced', updated_at = ? WHERE id = ?", [date('c'), $id]);
+                json_out([
+                    'ok' => true,
+                    'already_exists' => true,
+                    'invoice' => hydrate_invoice($existingInv),
+                    'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch()),
+                ]);
+            }
             $items = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$id])->fetchAll();
 
             $num = next_ref('invoice_prefix', 'next_invoice_num', 'INV-');
@@ -1290,15 +1326,31 @@ try {
             foreach ($items as $it) {
                 $stmt->execute([$invId, $it['description'], $it['qty'], $it['unit'], $it['unit_rate'], $it['line_total'], $it['sort_order']]);
             }
+            q("UPDATE quotes SET status = 'invoiced', updated_at = ? WHERE id = ?", [$now, $id]);
             if (!empty($quote['booking_id'])) {
-                q("UPDATE bookings SET status = 'invoiced', updated_at = ? WHERE id = ?", [$now, $quote['booking_id']]);
+                q("UPDATE bookings SET status = 'invoiced', completed_at = COALESCE(completed_at, ?), updated_at = ? WHERE id = ?", [$now, $now, $quote['booking_id']]);
             }
-            json_out(['ok' => true, 'invoice' => hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$invId])->fetch())], 201);
+            json_out([
+                'ok' => true,
+                'already_exists' => false,
+                'invoice' => hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$invId])->fetch()),
+                'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch()),
+            ], 201);
         }
 
         if (preg_match('#^admin/quotes/(\d+)$#', $route, $m) && $method === 'DELETE') {
-            q('DELETE FROM quotes WHERE id = ?', [(int)$m[1]]);
-            json_out(['ok' => true]);
+            $id = (int)$m[1];
+            $quote = q('SELECT id FROM quotes WHERE id = ?', [$id])->fetch();
+            if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+            $photos = q('SELECT filename, thumb_file FROM job_photos WHERE quote_id = ? AND booking_id IS NULL', [$id])->fetchAll();
+            foreach ($photos as $jp) {
+                foreach (array_unique(array_filter([$jp['filename'], $jp['thumb_file']])) as $f) {
+                    $full = PUBLIC_ROOT . '/uploads/jobs/' . basename((string)$f);
+                    if (is_file($full)) @unlink($full);
+                }
+            }
+            q('DELETE FROM quotes WHERE id = ?', [$id]);
+            json_out(['ok' => true, 'deleted_id' => $id]);
         }
 
         // Invoices CRUD, Send, Payments, CSV Export
@@ -1455,8 +1507,24 @@ try {
         }
 
         if (preg_match('#^admin/invoices/(\d+)$#', $route, $m) && $method === 'DELETE') {
-            q('DELETE FROM invoices WHERE id = ?', [(int)$m[1]]);
-            json_out(['ok' => true]);
+            $id = (int)$m[1];
+            $inv = q('SELECT id, quote_id, booking_id FROM invoices WHERE id = ?', [$id])->fetch();
+            if (!$inv) json_out(['error' => 'Invoice not found.'], 404);
+            q('DELETE FROM invoices WHERE id = ?', [$id]);
+            $now = date('c');
+            if (!empty($inv['quote_id'])) {
+                $remQ = (int)q('SELECT COUNT(*) FROM invoices WHERE quote_id = ?', [$inv['quote_id']])->fetchColumn();
+                if ($remQ === 0) {
+                    q("UPDATE quotes SET status = CASE WHEN status = 'invoiced' THEN 'completed' ELSE status END, updated_at = ? WHERE id = ?", [$now, $inv['quote_id']]);
+                }
+            }
+            if (!empty($inv['booking_id'])) {
+                $remB = (int)q('SELECT COUNT(*) FROM invoices WHERE booking_id = ?', [$inv['booking_id']])->fetchColumn();
+                if ($remB === 0) {
+                    q("UPDATE bookings SET status = CASE WHEN status = 'invoiced' THEN 'completed' ELSE status END, updated_at = ? WHERE id = ?", [$now, $inv['booking_id']]);
+                }
+            }
+            json_out(['ok' => true, 'deleted_id' => $id]);
         }
 
         // Gallery / Photos Manager (upload, hide/show, caption, DELETE)
@@ -1656,6 +1724,45 @@ try {
                 set_setting('google_oauth_client_secret', trim((string)$in['google_oauth_client_secret']));
             }
             json_out(['ok' => true]);
+        }
+
+        if ($route === 'admin/price-list' && $method === 'GET') {
+            json_out(['price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()]);
+        }
+
+        if ($route === 'admin/price-list/add' && $method === 'POST') {
+            $in = json_body();
+            $desc = trim((string)($in['description'] ?? ''));
+            if ($desc === '') json_out(['error' => 'Rate description is required.'], 422);
+            $unit = trim((string)($in['unit'] ?? 'm²')) ?: 'item';
+            $rate = max(0.0, round((float)($in['rate'] ?? 0), 2));
+            $sort = (int)q('SELECT COALESCE(MAX(sort_order), 0) FROM price_list')->fetchColumn() + 1;
+            q('INSERT INTO price_list (description, unit, rate, sort_order) VALUES (?, ?, ?, ?)', [$desc, $unit, $rate, $sort]);
+            $id = (int)db()->lastInsertId();
+            $item = q('SELECT * FROM price_list WHERE id = ?', [$id])->fetch();
+            json_out(['ok' => true, 'item' => $item, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()], 201);
+        }
+
+        if (preg_match('#^admin/price-list/(\d+)$#', $route, $m)) {
+            $id = (int)$m[1];
+            if ($method === 'PUT' || $method === 'PATCH') {
+                $existing = q('SELECT * FROM price_list WHERE id = ?', [$id])->fetch();
+                if (!$existing) json_out(['error' => 'Rate not found.'], 404);
+                $in = json_body();
+                $desc = array_key_exists('description', $in) ? trim((string)$in['description']) : (string)$existing['description'];
+                if ($desc === '') json_out(['error' => 'Rate description is required.'], 422);
+                $unit = array_key_exists('unit', $in) ? (trim((string)$in['unit']) ?: 'item') : (string)$existing['unit'];
+                $rate = array_key_exists('rate', $in) ? max(0.0, round((float)$in['rate'], 2)) : (float)$existing['rate'];
+                q('UPDATE price_list SET description = ?, unit = ?, rate = ? WHERE id = ?', [$desc, $unit, $rate, $id]);
+                $item = q('SELECT * FROM price_list WHERE id = ?', [$id])->fetch();
+                json_out(['ok' => true, 'item' => $item, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()]);
+            }
+            if ($method === 'DELETE') {
+                $existing = q('SELECT id FROM price_list WHERE id = ?', [$id])->fetch();
+                if (!$existing) json_out(['error' => 'Rate not found.'], 404);
+                q('DELETE FROM price_list WHERE id = ?', [$id]);
+                json_out(['ok' => true, 'deleted_id' => $id, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()]);
+            }
         }
 
         if ($route === 'admin/price-list' && $method === 'POST') {

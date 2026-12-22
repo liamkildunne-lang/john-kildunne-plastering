@@ -7,7 +7,7 @@ const state = {
   defaultEmail: 'Johnkildunne@gmail.com',
   googleOAuthEnabled: false,
   googleRedirectUri: '',
-  tab: 'calendar',
+  tab: 'dashboard',
   bookingFilter: 'all',
   calendarMonth: new Date().toISOString().slice(0, 7),
   selectedDate: new Date().toISOString().slice(0, 10),
@@ -17,6 +17,10 @@ const state = {
   customerSearch: '',
   customerSort: 'name_asc',
   customerFilter: 'all',
+  quoteFilter: 'all',
+  quoteSearch: '',
+  invoiceFilter: 'all',
+  invoiceSearch: '',
   bookings: [],
   quotes: [],
   invoices: [],
@@ -405,6 +409,7 @@ function renderAuth() {
 /* ---------- Shell & Navigation (Cheeseburger Slide-Out Drawer) ---------- */
 
 const NAV_ITEMS = [
+  { type: 'item', id: 'dashboard', label: 'Dashboard', icon: '🏠' },
   { type: 'item', id: 'calendar', label: 'Calendar', icon: '📅' },
   { type: 'item', id: 'customers', label: 'Contacts', icon: '👥' },
   { type: 'heading', label: 'Jobs' },
@@ -422,9 +427,8 @@ const NAV_ITEMS = [
 const BURGER_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`;
 
 function getTabLabel(tab) {
-  if (tab === 'dashboard') return 'Overview';
   const found = NAV_ITEMS.find(x => x.type === 'item' && x.id === tab);
-  return found ? found.label : 'Calendar';
+  return found ? found.label : 'Dashboard';
 }
 
 function openDrawer() {
@@ -511,7 +515,7 @@ function renderShell() {
 
     <div class="shell">
       <aside class="sidebar">
-        <a href="#calendar" class="side-brand" data-tab="calendar">
+        <a href="#dashboard" class="side-brand" data-tab="dashboard">
           <img src="/assets/logo-sm.png" alt="Logo">
           <div><strong>John Kildunne</strong><small>Admin Portal</small></div>
         </a>
@@ -608,9 +612,11 @@ async function renderDashboard(main) {
     <div class="page-head">
       <div><h1>Welcome back, John</h1><p>Here is everything coming up for quotes, jobs, and invoices.</p></div>
       <div class="head-actions">
-        <button class="btn btn-outline" id="dash-new-booking">+ Add Job</button>
+        <button class="btn btn-outline" id="dash-new-booking">+ Book Job</button>
+        <button class="btn btn-outline" id="dash-new-viewing">+ Book Viewing</button>
         <button class="btn btn-green" id="dash-new-quote">+ New Quote</button>
         <button class="btn btn-primary" id="dash-new-invoice">+ New Invoice</button>
+        <button class="btn btn-outline" data-goto="calendar">Calendar</button>
       </div>
     </div>
 
@@ -621,10 +627,10 @@ async function renderDashboard(main) {
       </div>` : ''}
 
     <div class="stats-grid">
-      <div class="stat-card gold"><small>New Quote Requests</small><strong>${d.stats.new_bookings}</strong><span>${d.stats.visits_booked} visit(s) booked in</span></div>
-      <div class="stat-card"><small>Open Quotes</small><strong>${d.stats.open_quotes}</strong><span>${money(d.stats.open_quotes_val)} awaiting reply</span></div>
-      <div class="stat-card ${d.stats.overdue_count > 0 ? 'warn' : ''}"><small>Money Owed</small><strong>${money(d.stats.owed_total)}</strong><span>${d.stats.overdue_count > 0 ? `${d.stats.overdue_count} overdue (${money(d.stats.overdue_total)})` : 'All up to date'}</span></div>
-      <div class="stat-card"><small>Paid This Month</small><strong>${money(d.stats.paid_this_month)}</strong><span>${d.stats.photos_visible} photos live on site</span></div>
+      <button type="button" class="stat-card stat-card-btn gold" data-goto="bookings"><small>New Quote Requests</small><strong>${d.stats.new_bookings}</strong><span>${d.stats.visits_booked} visit(s) booked in</span></button>
+      <button type="button" class="stat-card stat-card-btn" data-goto="quotes"><small>Open Quotes</small><strong>${d.stats.open_quotes}</strong><span>${money(d.stats.open_quotes_val)} awaiting reply</span></button>
+      <button type="button" class="stat-card stat-card-btn ${d.stats.overdue_count > 0 ? 'warn' : ''}" data-goto="invoices"><small>Money Owed</small><strong>${money(d.stats.owed_total)}</strong><span>${d.stats.overdue_count > 0 ? `${d.stats.overdue_count} overdue (${money(d.stats.overdue_total)})` : 'All up to date'}</span></button>
+      <button type="button" class="stat-card stat-card-btn" data-goto="reports"><small>Paid This Month</small><strong>${money(d.stats.paid_this_month)}</strong><span>${d.stats.photos_visible} photos live on site</span></button>
     </div>
 
     <div class="panel">
@@ -637,6 +643,7 @@ async function renderDashboard(main) {
 
   main.querySelectorAll('[data-goto]').forEach(btn => btn.onclick = () => switchTab(btn.dataset.goto));
   document.getElementById('dash-new-booking').onclick = () => openManualBookingModal();
+  document.getElementById('dash-new-viewing').onclick = () => openBookViewingModal();
   document.getElementById('dash-new-quote').onclick = () => openDocModal('quote');
   document.getElementById('dash-new-invoice').onclick = () => openDocModal('invoice');
   bindBookingCardActions(main, () => renderDashboard(main));
@@ -802,6 +809,7 @@ function renderDayAgenda() {
           ${!isWork && ev.booking_id ? `<button class="btn btn-green btn-sm" data-cal-writeq="${ev.booking_id}">Write Quote</button>` : ''}
           ${!isWork && ev.booking_id ? `<button class="btn btn-primary btn-sm" data-cal-tojob="${ev.booking_id}">Book as Job</button>` : ''}
           ${ev.quote_id ? `<button class="btn btn-green btn-sm" data-cal-qedit="${ev.quote_id}">Edit Quote / Date</button>` : ''}
+          ${isWork && ev.quote_id && ev.status !== 'invoiced' ? `<button class="btn btn-primary btn-sm" data-cal-qinv="${ev.quote_id}">Turn into Invoice</button>` : ''}
           ${ev.booking_id ? `<button class="btn btn-outline btn-sm" data-cal-bedit="${ev.booking_id}">Edit / Date</button>` : ''}
         </div>
       </div>`;
@@ -849,6 +857,17 @@ function renderDayAgenda() {
       state.quotes = qData.quotes || [];
       const found = state.quotes.find(x => x.id === Number(btn.dataset.calQedit));
       if (found) openDocModal('quote', found);
+    };
+  });
+  el.querySelectorAll('[data-cal-qinv]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('Mark work complete and turn this quote into an invoice?')) return;
+      try {
+        const res = await api(`admin/quotes/${btn.dataset.calQinv}/to-invoice`, { method: 'POST' });
+        toast(res.already_exists ? `Opened existing invoice ${res.invoice.invoice_number}` : `Created invoice ${res.invoice.invoice_number}!`);
+        await switchTab('invoices');
+        setTimeout(() => openDocModal('invoice', res.invoice), 150);
+      } catch (e) { toast(e.message); }
     };
   });
   el.querySelectorAll('[data-cal-bedit]').forEach(btn => {
@@ -1538,176 +1557,334 @@ async function openBookViewingModal(prefillDate = '', prefillCustomer = null) {
   };
 }
 
-/* ---------- 3 & 4. Quotes & Invoices + Room m² Calculator ---------- */
+/* ---------- 3 & 4. Quotes & Invoices + Saved Rates ---------- */
+
+function getPriceList() {
+  return Array.isArray(state.settingsData?.price_list) ? state.settingsData.price_list : [];
+}
+
+function setPriceList(list) {
+  if (!state.settingsData) state.settingsData = { settings: {}, price_list: [] };
+  state.settingsData.price_list = Array.isArray(list) ? list : [];
+}
 
 async function renderQuotes(main) {
   const data = await api('admin/quotes');
   state.quotes = data.quotes || [];
+
+  const FILTERS = [
+    ['all', 'All'],
+    ['draft', 'Draft'],
+    ['sent', 'Sent'],
+    ['accepted', 'Accepted'],
+    ['completed', 'Completed'],
+    ['invoiced', 'Invoiced'],
+  ];
+
+  const drawList = () => {
+    const term = (state.quoteSearch || '').trim().toLowerCase();
+    const flt = state.quoteFilter || 'all';
+    const list = state.quotes.filter(q => {
+      if (flt !== 'all' && q.status !== flt) return false;
+      if (!term) return true;
+      return [q.quote_number, q.customer_name, q.customer_email, q.job_title, q.invoice_number]
+        .some(v => String(v || '').toLowerCase().includes(term));
+    });
+
+    const sumEl = document.getElementById('quote-summary');
+    if (sumEl) {
+      const totVal = list.reduce((acc, q) => acc + (Number(q.total) || 0), 0);
+      sumEl.innerHTML = `Showing <strong>${list.length}</strong> of <strong>${state.quotes.length}</strong> quote(s) &bull; Total: <strong>${money(totVal)}</strong>`;
+    }
+
+    const wrap = document.getElementById('quotes-list');
+    if (!wrap) return;
+    wrap.innerHTML = list.length ? list.map(q => {
+      const itemCount = Array.isArray(q.items) ? q.items.length : 0;
+      const canMarkComplete = !['completed', 'invoiced'].includes(q.status);
+      const turnLabel = q.status === 'completed' ? 'Turn into Invoice' : 'Work Complete → Turn into Invoice';
+      return `
+        <div class="job-card" data-quote-id="${q.id}">
+          <div class="job-top">
+            <div style="min-width:0;flex:1">
+              <strong style="font-size:1.05rem">${esc(q.quote_number)}</strong>
+              <span style="color:var(--ink-700);font-weight:600"> &bull; ${esc(q.customer_name)}</span>
+              ${q.job_title ? `<div style="font-size:0.88rem;color:var(--green-900);font-weight:600;margin-top:2px">${esc(q.job_title)}</div>` : ''}
+            </div>
+            <div style="text-align:right">
+              <span class="pill pill-${esc(q.status)}">${esc(statusLabel(q.status))}</span>
+              <div style="font-size:1.08rem;font-family:var(--font-serif);font-weight:700;color:var(--green-950);margin-top:4px">${money(q.total)}</div>
+            </div>
+          </div>
+          <div class="job-meta">
+            ${q.issue_date ? `<span>Issued: ${esc(q.issue_date)}</span>` : ''}
+            ${q.valid_until ? `<span>Valid until: ${esc(q.valid_until)}</span>` : ''}
+            ${q.work_date ? `<span><strong>Work: ${esc(q.work_date)}${q.work_end_date && q.work_end_date !== q.work_date ? '–' + esc(q.work_end_date) : ''}</strong></span>` : ''}
+            <span>${itemCount} item(s)</span>
+            ${q.invoice_number ? `<span class="pill pill-paid">Invoice: ${esc(q.invoice_number)}</span>` : ''}
+          </div>
+          <div class="job-actions">
+            ${q.invoice_id
+              ? `<button type="button" class="btn btn-primary btn-sm" data-qopeninv="${q.invoice_id}">Open ${esc(q.invoice_number || 'Invoice')}</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" data-qinv="${q.id}">${esc(turnLabel)}</button>`}
+            ${canMarkComplete ? `<button type="button" class="btn btn-green btn-sm" data-qcomplete="${q.id}">Mark Complete</button>` : ''}
+            <button type="button" class="btn btn-outline btn-sm" data-qedit="${q.id}">Edit</button>
+            <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(q.view_url)}">View</a>
+            <a class="btn btn-outline btn-sm" href="${esc(q.pdf_url)}" download="Quote-${esc(q.quote_number)}.pdf">PDF</a>
+            <button type="button" class="btn btn-outline btn-sm" data-qwa="${q.id}">WhatsApp</button>
+            <button type="button" class="btn btn-outline btn-sm" data-qsend="${q.id}">Email</button>
+            <button type="button" class="btn btn-danger btn-sm" data-qdel="${q.id}">Delete</button>
+          </div>
+        </div>`;
+    }).join('') : `<div class="panel empty-state">${state.quotes.length ? 'No quotes match your filter/search. Tap <strong>All</strong> above.' : 'No quotes created yet. Click <strong>+ New Quote</strong> or press <em>Write Quote</em> on any booking.'}</div>`;
+
+    wrap.querySelectorAll('[data-qwa]').forEach(b => b.onclick = () => {
+      const q = state.quotes.find(x => x.id === Number(b.dataset.qwa));
+      if (q) shareQuoteWhatsApp(q);
+    });
+    wrap.querySelectorAll('[data-qedit]').forEach(b => b.onclick = () => {
+      const q = state.quotes.find(x => x.id === Number(b.dataset.qedit));
+      if (q) openDocModal('quote', q);
+    });
+    wrap.querySelectorAll('[data-qcomplete]').forEach(b => b.onclick = async () => {
+      try {
+        await api(`admin/quotes/${b.dataset.qcomplete}/status`, { method: 'POST', body: { status: 'completed' } });
+        toast('Quote marked complete! Tap Turn into Invoice when ready.');
+        renderQuotes(main);
+      } catch (e) { toast(e.message); }
+    });
+    wrap.querySelectorAll('[data-qsend]').forEach(b => b.onclick = async () => {
+      try {
+        const res = await api(`admin/quotes/${b.dataset.qsend}/send`, { method: 'POST' });
+        toast(res.mail?.message || 'Quote processed!');
+        renderQuotes(main);
+      } catch (e) { toast(e.message); }
+    });
+    wrap.querySelectorAll('[data-qinv]').forEach(b => b.onclick = async () => {
+      const q = state.quotes.find(x => x.id === Number(b.dataset.qinv));
+      if (!q) return;
+      if (!confirm(`Mark work complete and turn quote ${q.quote_number} into an invoice?`)) return;
+      try {
+        const res = await api(`admin/quotes/${q.id}/to-invoice`, { method: 'POST' });
+        toast(res.already_exists ? `Opened existing invoice ${res.invoice.invoice_number}` : `Created invoice ${res.invoice.invoice_number}!`);
+        await switchTab('invoices');
+        setTimeout(() => openDocModal('invoice', res.invoice), 150);
+      } catch (e) { toast(e.message); }
+    });
+    wrap.querySelectorAll('[data-qopeninv]').forEach(b => b.onclick = async () => {
+      const invId = Number(b.dataset.qopeninv);
+      await switchTab('invoices');
+      const inv = state.invoices.find(x => x.id === invId);
+      if (inv) setTimeout(() => openDocModal('invoice', inv), 120);
+    });
+    wrap.querySelectorAll('[data-qdel]').forEach(b => b.onclick = async () => {
+      const q = state.quotes.find(x => x.id === Number(b.dataset.qdel));
+      if (!confirm(`Delete quote ${q ? q.quote_number : ''}? This cannot be undone.`)) return;
+      try {
+        await api(`admin/quotes/${b.dataset.qdel}`, { method: 'DELETE' });
+        toast('Quote deleted');
+        renderQuotes(main);
+      } catch (e) { toast(e.message); }
+    });
+  };
+
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Quotes</h1><p>Build written quotes with the room m&sup2; calculator, email them, and convert to an invoice in one tap.</p></div>
+      <div><h1>Quotes</h1><p>Build written quotes with your saved rates, mark work complete, turn quotes into invoices, or delete old ones.</p></div>
       <div class="head-actions"><button class="btn btn-green" id="new-quote-btn">+ New Quote</button></div>
     </div>
-    <div class="panel">
-      ${state.quotes.length ? `
-        <div class="table-wrap"><table class="data">
-          <thead><tr><th>Quote #</th><th>Customer</th><th>Job</th><th>Valid Until</th><th class="num">Total</th><th>Status</th><th class="num">Actions</th></tr></thead>
-          <tbody>${state.quotes.map(q => `
-            <tr>
-              <td><strong>${esc(q.quote_number)}</strong></td>
-              <td>${esc(q.customer_name)}<br><small style="color:var(--ink-500)">${esc(q.customer_email)}</small></td>
-              <td>${esc(q.job_title || '—')}</td>
-              <td>${esc(q.valid_until)}</td>
-              <td class="num"><strong>${money(q.total)}</strong></td>
-              <td><span class="pill pill-${esc(q.status)}">${esc(statusLabel(q.status))}</span></td>
-              <td class="num">
-                <div style="display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap">
-                  <a class="btn btn-outline btn-sm" target="_blank" href="${esc(q.view_url)}">View</a>
-                  <a class="btn btn-outline btn-sm" href="${esc(q.pdf_url)}" download="Quote-${esc(q.quote_number)}.pdf">PDF</a>
-                  <button class="btn btn-outline btn-sm" data-qwa="${q.id}">WhatsApp</button>
-                  <button class="btn btn-outline btn-sm" data-qedit="${q.id}">Edit</button>
-                  <button class="btn btn-green btn-sm" data-qsend="${q.id}">Email</button>
-                  <button class="btn btn-primary btn-sm" data-qinv="${q.id}">To Invoice</button>
-                  <button class="btn btn-danger btn-sm" data-qdel="${q.id}" title="Delete">&times;</button>
-                </div>
-              </td>
-            </tr>`).join('')}
-          </tbody>
-        </table></div>` : '<div class="empty-state">No quotes created yet. Click <strong>+ New Quote</strong> or press <em>Write Quote</em> on any booking.</div>'}
-    </div>`;
+    <div class="panel cust-controls">
+      <div class="cust-control-row">
+        <input type="search" id="quote-search" placeholder="Search quote #, customer, or job…" value="${esc(state.quoteSearch)}">
+        <div class="cust-summary" id="quote-summary" style="align-self:center"></div>
+      </div>
+      <div class="slicer-chips">
+        ${FILTERS.map(([k, lbl]) => `<button type="button" class="slicer-chip ${state.quoteFilter === k ? 'active' : ''}" data-qfilter="${k}">${lbl}</button>`).join('')}
+      </div>
+    </div>
+    <div class="job-list" id="quotes-list"></div>`;
 
   document.getElementById('new-quote-btn').onclick = () => openDocModal('quote');
-  main.querySelectorAll('[data-qwa]').forEach(b => b.onclick = () => {
-    const q = state.quotes.find(x => x.id === Number(b.dataset.qwa));
-    if (q) shareQuoteWhatsApp(q);
+  document.getElementById('quote-search').addEventListener('input', e => {
+    state.quoteSearch = e.target.value;
+    drawList();
   });
-  main.querySelectorAll('[data-qedit]').forEach(b => b.onclick = () => openDocModal('quote', state.quotes.find(x => x.id === Number(b.dataset.qedit))));
-  main.querySelectorAll('[data-qsend]').forEach(b => b.onclick = async () => {
-    try {
-      const res = await api(`admin/quotes/${b.dataset.qsend}/send`, { method: 'POST' });
-      toast(res.mail?.message || 'Quote processed!');
-      renderQuotes(main);
-    } catch (e) { toast(e.message); }
+  main.querySelectorAll('[data-qfilter]').forEach(btn => {
+    btn.onclick = () => {
+      state.quoteFilter = btn.dataset.qfilter;
+      main.querySelectorAll('[data-qfilter]').forEach(b => b.classList.toggle('active', b === btn));
+      drawList();
+    };
   });
-  main.querySelectorAll('[data-qinv]').forEach(b => b.onclick = async () => {
-    try {
-      const res = await api(`admin/quotes/${b.dataset.qinv}/to-invoice`, { method: 'POST' });
-      toast(`Created invoice ${res.invoice.invoice_number}!`);
-      state.tab = 'invoices';
-      switchTab('invoices');
-      setTimeout(() => openDocModal('invoice', res.invoice), 200);
-    } catch (e) { toast(e.message); }
-  });
-  main.querySelectorAll('[data-qdel]').forEach(b => b.onclick = async () => {
-    if (!confirm('Delete this quote?')) return;
-    await api(`admin/quotes/${b.dataset.qdel}`, { method: 'DELETE' });
-    toast('Quote deleted');
-    renderQuotes(main);
-  });
+  drawList();
 }
 
 async function renderInvoices(main) {
   const data = await api('admin/invoices');
   state.invoices = data.invoices || [];
+
+  const FILTERS = [
+    ['all', 'All'],
+    ['draft', 'Draft'],
+    ['unpaid', 'Unpaid'],
+    ['part_paid', 'Part Paid'],
+    ['overdue', 'Overdue'],
+    ['paid', 'Paid'],
+  ];
+
+  const drawList = () => {
+    const term = (state.invoiceSearch || '').trim().toLowerCase();
+    const flt = state.invoiceFilter || 'all';
+    const list = state.invoices.filter(inv => {
+      if (flt !== 'all' && inv.computed_status !== flt) return false;
+      if (!term) return true;
+      return [inv.invoice_number, inv.customer_name, inv.customer_email, inv.job_title, inv.quote_number]
+        .some(v => String(v || '').toLowerCase().includes(term));
+    });
+
+    const sumEl = document.getElementById('inv-summary');
+    if (sumEl) {
+      const totVal = list.reduce((acc, i) => acc + (Number(i.total) || 0), 0);
+      const totBal = list.reduce((acc, i) => acc + (Number(i.balance) || 0), 0);
+      sumEl.innerHTML = `Showing <strong>${list.length}</strong> of <strong>${state.invoices.length}</strong> invoice(s) &bull; Total: <strong>${money(totVal)}</strong> &bull; Owed: <strong>${money(totBal)}</strong>`;
+    }
+
+    const wrap = document.getElementById('invoices-list');
+    if (!wrap) return;
+    wrap.innerHTML = list.length ? list.map(inv => `
+      <div class="job-card" data-invoice-id="${inv.id}">
+        <div class="job-top">
+          <div style="min-width:0;flex:1">
+            <strong style="font-size:1.05rem">${esc(inv.invoice_number)}</strong>
+            <span style="color:var(--ink-700);font-weight:600"> &bull; ${esc(inv.customer_name)}</span>
+            ${inv.job_title ? `<div style="font-size:0.88rem;color:var(--green-900);font-weight:600;margin-top:2px">${esc(inv.job_title)}</div>` : ''}
+          </div>
+          <div style="text-align:right">
+            <span class="pill pill-${esc(inv.computed_status)}">${esc(statusLabel(inv.computed_status))}</span>
+            <div style="font-size:1.08rem;font-family:var(--font-serif);font-weight:700;color:var(--green-950);margin-top:4px">${money(inv.total)}</div>
+            ${inv.balance > 0.004 && inv.balance < inv.total - 0.004 ? `<div style="font-size:0.78rem;color:var(--danger);font-weight:700">Due: ${money(inv.balance)}</div>` : ''}
+          </div>
+        </div>
+        <div class="job-meta">
+          ${inv.issue_date ? `<span>Issued: ${esc(inv.issue_date)}</span>` : ''}
+          ${inv.due_date ? `<span>Due: ${esc(inv.due_date)}</span>` : ''}
+          ${inv.amount_paid > 0.004 ? `<span>Paid: <strong>${money(inv.amount_paid)}</strong></span>` : ''}
+          ${inv.quote_number ? `<span class="pill pill-draft">From Quote ${esc(inv.quote_number)}</span>` : ''}
+        </div>
+        <div class="job-actions">
+          ${inv.balance > 0.004 ? `<button type="button" class="btn btn-primary btn-sm" data-ipay="${inv.id}">Record Paid</button>` : ''}
+          <button type="button" class="btn btn-outline btn-sm" data-iedit="${inv.id}">Edit</button>
+          <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(inv.view_url)}">View</a>
+          <a class="btn btn-outline btn-sm" href="${esc(inv.pdf_url)}" download="Invoice-${esc(inv.invoice_number)}.pdf">PDF</a>
+          <button type="button" class="btn btn-outline btn-sm" data-iwa="${inv.id}">Share PDF</button>
+          <button type="button" class="btn btn-green btn-sm" data-isend="${inv.id}">Email</button>
+          ${inv.customer_phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(waLink(inv.customer_phone, `Hi ${inv.customer_name}, here is your invoice ${inv.invoice_number} (${money(inv.balance)} due) from John Kildunne Plastering: ${inv.view_url}`))}">WhatsApp</a>` : ''}
+          <button type="button" class="btn btn-danger btn-sm" data-idel="${inv.id}">Delete</button>
+        </div>
+      </div>`).join('') : `<div class="panel empty-state">${state.invoices.length ? 'No invoices match your filter/search. Tap <strong>All</strong> above.' : 'No invoices yet. Click <strong>+ New Invoice</strong> or turn any completed quote into an invoice!'}</div>`;
+
+    wrap.querySelectorAll('[data-iwa]').forEach(b => b.onclick = () => {
+      const inv = state.invoices.find(x => x.id === Number(b.dataset.iwa));
+      if (inv) shareDocPdf(inv, 'invoice');
+    });
+    wrap.querySelectorAll('[data-iedit]').forEach(b => b.onclick = () => {
+      const inv = state.invoices.find(x => x.id === Number(b.dataset.iedit));
+      if (inv) openDocModal('invoice', inv);
+    });
+    wrap.querySelectorAll('[data-isend]').forEach(b => b.onclick = async () => {
+      try {
+        const res = await api(`admin/invoices/${b.dataset.isend}/send`, { method: 'POST' });
+        toast(res.mail?.message || 'Invoice email processed!');
+        renderInvoices(main);
+      } catch (e) { toast(e.message); }
+    });
+    wrap.querySelectorAll('[data-ipay]').forEach(b => b.onclick = () => {
+      const inv = state.invoices.find(x => x.id === Number(b.dataset.ipay));
+      if (!inv) return;
+      openModal(
+        `Record Payment — ${inv.invoice_number}`,
+        `<p style="margin-top:0">Balance remaining: <strong>${money(inv.balance)}</strong></p>
+        <div class="form-row">
+          <div class="field"><label>Amount Received (£)</label><input type="number" step="0.01" id="pay-amt" value="${Number(inv.balance).toFixed(2)}"></div>
+          <div class="field"><label>Date Paid</label><input type="date" id="pay-date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Method</label><select id="pay-method"><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Cheque</option></select></div>
+          <div class="field"><label>Reference</label><input id="pay-ref" value="${esc(inv.invoice_number)}"></div>
+        </div>`,
+        `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="pay-save">Mark Payment Received</button>`,
+        true
+      );
+      document.getElementById('pay-save').onclick = async () => {
+        try {
+          await api(`admin/invoices/${inv.id}/payments`, {
+            method: 'POST',
+            body: {
+              amount: Number(document.getElementById('pay-amt').value),
+              paid_date: document.getElementById('pay-date').value,
+              method: document.getElementById('pay-method').value,
+              reference: document.getElementById('pay-ref').value,
+            },
+          });
+          closeModal();
+          toast('Payment recorded!');
+          renderInvoices(main);
+        } catch (e) { toast(e.message); }
+      };
+    });
+    wrap.querySelectorAll('[data-idel]').forEach(b => b.onclick = async () => {
+      const inv = state.invoices.find(x => x.id === Number(b.dataset.idel));
+      if (!confirm(`Delete invoice ${inv ? inv.invoice_number : ''}? This cannot be undone.`)) return;
+      try {
+        await api(`admin/invoices/${b.dataset.idel}`, { method: 'DELETE' });
+        toast('Invoice deleted');
+        renderInvoices(main);
+      } catch (e) { toast(e.message); }
+    });
+  };
+
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Invoices &amp; Payments</h1><p>Send professional invoices straight to customers' email or WhatsApp and track who has paid.</p></div>
+      <div><h1>Invoices &amp; Payments</h1><p>Send professional invoices with your saved rates, track payments, or delete invoices.</p></div>
       <div class="head-actions">
         <a class="btn btn-outline" href="/api/admin/invoices/export">Export CSV</a>
         <button class="btn btn-primary" id="new-inv-btn">+ New Invoice</button>
       </div>
     </div>
-    <div class="panel">
-      ${state.invoices.length ? `
-        <div class="table-wrap"><table class="data">
-          <thead><tr><th>Invoice #</th><th>Customer</th><th>Due Date</th><th class="num">Total</th><th class="num">Balance</th><th>Status</th><th class="num">Actions</th></tr></thead>
-          <tbody>${state.invoices.map(inv => `
-            <tr>
-              <td><strong>${esc(inv.invoice_number)}</strong></td>
-              <td>${esc(inv.customer_name)}<br><small style="color:var(--ink-500)">${esc(inv.job_title || inv.customer_email)}</small></td>
-              <td>${esc(inv.due_date)}</td>
-              <td class="num">${money(inv.total)}</td>
-              <td class="num"><strong>${money(inv.balance)}</strong></td>
-              <td><span class="pill pill-${esc(inv.computed_status)}">${esc(statusLabel(inv.computed_status))}</span></td>
-              <td class="num">
-                <div style="display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap">
-                  <a class="btn btn-outline btn-sm" target="_blank" href="${esc(inv.view_url)}">View</a>
-                  <a class="btn btn-outline btn-sm" href="${esc(inv.pdf_url)}" download="Invoice-${esc(inv.invoice_number)}.pdf">PDF</a>
-                  <button class="btn btn-outline btn-sm" data-iwa="${inv.id}">Share PDF</button>
-                  <button class="btn btn-outline btn-sm" data-iedit="${inv.id}">Edit</button>
-                  <button class="btn btn-green btn-sm" data-isend="${inv.id}">Email</button>
-                  ${inv.customer_phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(waLink(inv.customer_phone, `Hi ${inv.customer_name}, here is your invoice ${inv.invoice_number} (${money(inv.balance)} due) from John Kildunne Plastering: ${inv.view_url}`))}">WhatsApp</a>` : ''}
-                  ${inv.balance > 0.004 ? `<button class="btn btn-primary btn-sm" data-ipay="${inv.id}">Record Paid</button>` : ''}
-                  <button class="btn btn-danger btn-sm" data-idel="${inv.id}" title="Delete">&times;</button>
-                </div>
-              </td>
-            </tr>`).join('')}
-          </tbody>
-        </table></div>` : '<div class="empty-state">No invoices yet. Click <strong>+ New Invoice</strong> or convert any quote into an invoice once you finish the job!</div>'}
-    </div>`;
+    <div class="panel cust-controls">
+      <div class="cust-control-row">
+        <input type="search" id="inv-search" placeholder="Search invoice #, customer, or quote #…" value="${esc(state.invoiceSearch)}">
+        <div class="cust-summary" id="inv-summary" style="align-self:center"></div>
+      </div>
+      <div class="slicer-chips">
+        ${FILTERS.map(([k, lbl]) => `<button type="button" class="slicer-chip ${state.invoiceFilter === k ? 'active' : ''}" data-ifilter="${k}">${lbl}</button>`).join('')}
+      </div>
+    </div>
+    <div class="job-list" id="invoices-list"></div>`;
 
   document.getElementById('new-inv-btn').onclick = () => openDocModal('invoice');
-  main.querySelectorAll('[data-iwa]').forEach(b => b.onclick = () => {
-    const inv = state.invoices.find(x => x.id === Number(b.dataset.iwa));
-    if (inv) shareDocPdf(inv, 'invoice');
+  document.getElementById('inv-search').addEventListener('input', e => {
+    state.invoiceSearch = e.target.value;
+    drawList();
   });
-  main.querySelectorAll('[data-iedit]').forEach(b => b.onclick = () => openDocModal('invoice', state.invoices.find(x => x.id === Number(b.dataset.iedit))));
-  main.querySelectorAll('[data-isend]').forEach(b => b.onclick = async () => {
-    try {
-      const res = await api(`admin/invoices/${b.dataset.isend}/send`, { method: 'POST' });
-      toast(res.mail?.message || 'Invoice email processed!');
-      renderInvoices(main);
-    } catch (e) { toast(e.message); }
-  });
-  main.querySelectorAll('[data-ipay]').forEach(b => b.onclick = () => {
-    const inv = state.invoices.find(x => x.id === Number(b.dataset.ipay));
-    if (!inv) return;
-    openModal(
-      `Record Payment — ${inv.invoice_number}`,
-      `<p style="margin-top:0">Balance remaining: <strong>${money(inv.balance)}</strong></p>
-      <div class="form-row">
-        <div class="field"><label>Amount Received (£)</label><input type="number" step="0.01" id="pay-amt" value="${Number(inv.balance).toFixed(2)}"></div>
-        <div class="field"><label>Date Paid</label><input type="date" id="pay-date" value="${new Date().toISOString().slice(0, 10)}"></div>
-      </div>
-      <div class="form-row">
-        <div class="field"><label>Method</label><select id="pay-method"><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Cheque</option></select></div>
-        <div class="field"><label>Reference</label><input id="pay-ref" value="${esc(inv.invoice_number)}"></div>
-      </div>`,
-      `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="pay-save">Mark Payment Received</button>`,
-      true
-    );
-    document.getElementById('pay-save').onclick = async () => {
-      try {
-        await api(`admin/invoices/${inv.id}/payments`, {
-          method: 'POST',
-          body: {
-            amount: Number(document.getElementById('pay-amt').value),
-            paid_date: document.getElementById('pay-date').value,
-            method: document.getElementById('pay-method').value,
-            reference: document.getElementById('pay-ref').value,
-          },
-        });
-        closeModal();
-        toast('Payment recorded!');
-        renderInvoices(main);
-      } catch (e) { toast(e.message); }
+  main.querySelectorAll('[data-ifilter]').forEach(btn => {
+    btn.onclick = () => {
+      state.invoiceFilter = btn.dataset.ifilter;
+      main.querySelectorAll('[data-ifilter]').forEach(b => b.classList.toggle('active', b === btn));
+      drawList();
     };
   });
-  main.querySelectorAll('[data-idel]').forEach(b => b.onclick = async () => {
-    if (!confirm('Delete this invoice?')) return;
-    await api(`admin/invoices/${b.dataset.idel}`, { method: 'DELETE' });
-    toast('Invoice deleted');
-    renderInvoices(main);
-  });
+  drawList();
 }
 
 async function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate = '') {
   await ensureCustomersLoaded();
+  if (!state.settingsData) await loadSettingsQuick();
   const isQuote = type === 'quote';
   const s = state.settingsData?.settings || {};
-  const priceList = state.settingsData?.price_list || [];
   const vatOn = s.vat_registered === '1';
   const defaultVat = existing ? Number(existing.vat_rate || 0) : (vatOn ? Number(s.vat_rate || 20) : 0);
+  const UNITS = ['m²', 'm', 'day', 'room', 'item', 'hr', 'job'];
 
   const items = existing?.items?.length
     ? existing.items.map(i => ({ description: i.description, qty: i.qty, unit: i.unit, unit_rate: i.unit_rate }))
@@ -1773,15 +1950,43 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
       </div>
     </div>
 
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
-      <label style="font-size:0.85rem;font-weight:700">Work Items</label>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <select id="pl-picker" style="padding:6px 8px;border:1px solid var(--plaster-300);border-radius:5px;font-size:0.84rem">
-          <option value="">+ Quick add from price list...</option>
-          ${priceList.map((p, idx) => `<option value="${idx}">${esc(p.description)} (${money(p.rate)}/${esc(p.unit)})</option>`).join('')}
+    <div class="rates-toolbar">
+      <label style="font-size:0.88rem;font-weight:800;color:var(--green-950)">Work Items &amp; Rates</label>
+      <div class="rates-toolbar-controls">
+        <select id="pl-picker" aria-label="Add from saved rates">
+          <option value="">+ Add from saved rates…</option>
         </select>
+        <button type="button" class="btn btn-outline btn-sm" id="doc-manage-rates-btn">&#9881;&#65039; Add / Edit Rates</button>
         <button type="button" class="btn btn-outline btn-sm" id="add-line-btn">+ Blank Line</button>
       </div>
+    </div>
+
+    <div class="rates-drawer" id="doc-rates-drawer" hidden>
+      <div class="rates-drawer-head">
+        <strong>Manage Saved Rates</strong>
+        <button type="button" class="btn btn-outline btn-sm" id="doc-rates-close">Hide</button>
+      </div>
+      <div class="rate-add-box">
+        <div class="field" style="margin-bottom:8px">
+          <label for="nr-desc">New Rate Name / Description</label>
+          <input id="nr-desc" type="text" placeholder="e.g. Skim hallway &amp; landing">
+        </div>
+        <div class="form-row">
+          <div class="field" style="margin-bottom:8px">
+            <label for="nr-unit">Unit</label>
+            <select id="nr-unit">${UNITS.map(u => `<option value="${u}">${u}</option>`).join('')}</select>
+          </div>
+          <div class="field" style="margin-bottom:8px">
+            <label for="nr-rate">Rate (£)</label>
+            <input id="nr-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-green btn-sm" id="nr-save-add">Save &amp; Add to ${isQuote ? 'Quote' : 'Invoice'}</button>
+          <button type="button" class="btn btn-outline btn-sm" id="nr-save-only">Save Rate Only</button>
+        </div>
+      </div>
+      <div class="rates-drawer-list" id="doc-rates-list"></div>
     </div>
 
     <div class="line-items" id="line-items"></div>
@@ -1837,13 +2042,24 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
 
     <div class="field" style="margin-top:12px"><label>Notes</label><textarea id="doc-notes" rows="2">${esc(existing?.notes || (isQuote ? '' : (s.invoice_notes || '')))}</textarea></div>`;
 
+  const existingActions = existing ? `
+    <div class="doc-modal-secondary-row">
+      ${isQuote
+        ? (existing.invoice_id
+          ? `<button type="button" class="btn btn-primary btn-sm" id="doc-open-inv-btn">Open Invoice (${esc(existing.invoice_number || 'View')})</button>`
+          : `<button type="button" class="btn btn-primary btn-sm" id="doc-to-invoice-btn">Work Complete &rarr; Turn into Invoice</button>`)
+        : ''}
+      <button type="button" class="btn btn-danger btn-sm" id="doc-delete-btn">Delete ${isQuote ? 'Quote' : 'Invoice'}</button>
+    </div>` : '';
+
   openModal(
     `${existing ? 'Edit' : 'New'} ${isQuote ? 'Quote' : 'Invoice'}${existing ? ' — ' + (isQuote ? existing.quote_number : existing.invoice_number) : ''}`,
     bodyHtml,
-    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
-     <button class="btn btn-outline" id="doc-save-pdf-btn">Save &amp; Download PDF</button>
+    `${existingActions}
+     <button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
+     <button class="btn btn-outline" id="doc-save-pdf-btn">Save &amp; PDF</button>
      <button class="btn btn-green" id="doc-save-btn">Save ${isQuote ? 'Quote' : 'Invoice'}</button>
-     <button class="btn btn-primary" id="doc-save-send-btn">Save &amp; Email Customer</button>`
+     <button class="btn btn-primary" id="doc-save-send-btn">Save &amp; Email</button>`
   );
 
   const fillDocCust = c => {
@@ -1901,32 +2117,169 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
     document.getElementById('sum-tot').textContent = money(sub + vat);
   };
 
+  const renderRatePicker = () => {
+    const picker = document.getElementById('pl-picker');
+    if (!picker) return;
+    const pl = getPriceList();
+    picker.innerHTML = `<option value="">+ Add from saved rates…</option>`
+      + pl.map((p, idx) => `<option value="${idx}">${esc(p.description)} (${money(p.rate)}/${esc(p.unit)})</option>`).join('');
+  };
+
+  const renderRatesDrawerList = () => {
+    const listEl = document.getElementById('doc-rates-list');
+    if (!listEl) return;
+    const pl = getPriceList();
+    if (!pl.length) {
+      listEl.innerHTML = '<div style="font-size:0.84rem;color:var(--ink-500);padding:8px 0">No saved rates yet. Add your first rate above.</div>';
+      return;
+    }
+    listEl.innerHTML = pl.map(p => `
+      <div class="rate-edit-row" data-rate-id="${p.id}">
+        <div class="rate-edit-info">
+          <strong>${esc(p.description)}</strong>
+          <small>per ${esc(p.unit)}</small>
+        </div>
+        <div class="rate-edit-controls">
+          <input type="number" step="0.01" min="0" inputmode="decimal" class="rate-edit-val" value="${Number(p.rate || 0).toFixed(2)}" aria-label="Rate for ${esc(p.description)}">
+          <button type="button" class="btn btn-green btn-sm rate-use-btn">+ Use</button>
+          <button type="button" class="btn btn-outline btn-sm rate-save-btn">Save</button>
+          <button type="button" class="btn btn-danger btn-sm rate-del-btn" title="Delete rate">&times;</button>
+        </div>
+      </div>`).join('');
+
+    listEl.querySelectorAll('.rate-edit-row').forEach(rowEl => {
+      const id = Number(rowEl.dataset.rateId);
+      const getItem = () => getPriceList().find(x => Number(x.id) === id);
+      rowEl.querySelector('.rate-use-btn').onclick = () => {
+        const it = getItem();
+        if (!it) return;
+        const rateVal = Number(rowEl.querySelector('.rate-edit-val').value);
+        addRow({ description: it.description, qty: 1, unit: it.unit, unit_rate: Number.isFinite(rateVal) ? rateVal : it.rate });
+        toast(`Added "${it.description}"`);
+      };
+      rowEl.querySelector('.rate-save-btn').onclick = async () => {
+        const rateVal = Math.max(0, Number(rowEl.querySelector('.rate-edit-val').value) || 0);
+        try {
+          const res = await api(`admin/price-list/${id}`, { method: 'PUT', body: { rate: rateVal } });
+          setPriceList(res.price_list);
+          renderRatePicker();
+          renderRatesDrawerList();
+          toast('Rate updated!');
+        } catch (e) { toast(e.message); }
+      };
+      rowEl.querySelector('.rate-del-btn').onclick = async () => {
+        const it = getItem();
+        if (!confirm(`Delete saved rate "${it ? it.description : ''}"?`)) return;
+        try {
+          const res = await api(`admin/price-list/${id}`, { method: 'DELETE' });
+          setPriceList(res.price_list);
+          renderRatePicker();
+          renderRatesDrawerList();
+          toast('Rate deleted');
+        } catch (e) { toast(e.message); }
+      };
+    });
+  };
+
   const addRow = (it = { description: '', qty: 1, unit: 'm²', unit_rate: 0 }) => {
+    const unitList = UNITS.includes(it.unit) ? UNITS : [it.unit, ...UNITS];
+    const rateVal = Number(it.unit_rate);
+    const rateAttr = (it.description === '' && (!rateVal || rateVal === 0)) ? '' : esc(it.unit_rate);
     const row = document.createElement('div');
     row.className = 'line-row';
     row.innerHTML = `
-      <input class="li-desc" placeholder="Description of work" value="${esc(it.description)}">
-      <input class="li-qty" type="number" step="0.1" value="${esc(it.qty)}">
-      <select class="li-unit">${['m²','m','day','room','item','hr'].map(u => `<option ${it.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select>
-      <input class="li-rate" type="number" step="0.01" placeholder="Rate £" value="${esc(it.unit_rate)}">
-      <div class="line-total">£0.00</div>
-      <button type="button" class="btn btn-danger btn-sm li-del">&times;</button>`;
+      <div class="line-row-desc">
+        <label>Description</label>
+        <input class="li-desc" placeholder="Description of work" value="${esc(it.description)}">
+      </div>
+      <div class="line-row-nums">
+        <div class="li-cell">
+          <label>Qty</label>
+          <input class="li-qty" type="number" step="0.1" min="0" inputmode="decimal" value="${esc(it.qty)}">
+        </div>
+        <div class="li-cell">
+          <label>Unit</label>
+          <select class="li-unit">${unitList.map(u => `<option ${it.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+        </div>
+        <div class="li-cell">
+          <label>Rate (£)</label>
+          <input class="li-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" value="${rateAttr}">
+        </div>
+        <div class="li-cell li-cell-total">
+          <label>Line Total</label>
+          <div class="line-total">£0.00</div>
+        </div>
+      </div>
+      <div class="line-row-foot">
+        <button type="button" class="btn btn-outline btn-sm li-save-rate">&#9733; Save to Rates</button>
+        <button type="button" class="btn btn-danger btn-sm li-del">Remove</button>
+      </div>`;
     row.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
     row.querySelector('.li-del').onclick = () => { row.remove(); recalc(); };
+    row.querySelector('.li-save-rate').onclick = async () => {
+      const desc = row.querySelector('.li-desc').value.trim();
+      const unit = row.querySelector('.li-unit').value;
+      const rate = Math.max(0, Number(row.querySelector('.li-rate').value) || 0);
+      if (!desc) return toast('Enter a work description first.');
+      try {
+        const res = await api('admin/price-list/add', { method: 'POST', body: { description: desc, unit, rate } });
+        setPriceList(res.price_list);
+        renderRatePicker();
+        renderRatesDrawerList();
+        toast(`Saved "${desc}" (${money(rate)}/${unit}) to your Rates!`);
+      } catch (e) { toast(e.message); }
+    };
     itemsWrap.appendChild(row);
     recalc();
   };
 
+  renderRatePicker();
+  renderRatesDrawerList();
   items.forEach(addRow);
+
+  const ratesDrawer = document.getElementById('doc-rates-drawer');
+  document.getElementById('doc-manage-rates-btn').onclick = () => {
+    ratesDrawer.hidden = !ratesDrawer.hidden;
+    if (!ratesDrawer.hidden) renderRatesDrawerList();
+  };
+  document.getElementById('doc-rates-close').onclick = () => { ratesDrawer.hidden = true; };
+
+  const addNewRate = async (alsoAddLine) => {
+    const desc = document.getElementById('nr-desc').value.trim();
+    const unit = document.getElementById('nr-unit').value;
+    const rate = Math.max(0, Number(document.getElementById('nr-rate').value) || 0);
+    if (!desc) return toast('Enter a rate name / description.');
+    try {
+      const res = await api('admin/price-list/add', { method: 'POST', body: { description: desc, unit, rate } });
+      setPriceList(res.price_list);
+      renderRatePicker();
+      renderRatesDrawerList();
+      document.getElementById('nr-desc').value = '';
+      document.getElementById('nr-rate').value = '';
+      if (alsoAddLine) {
+        addRow({ description: desc, qty: 1, unit, unit_rate: rate });
+        toast(`Saved & added "${desc}" (${money(rate)}/${unit})!`);
+      } else {
+        toast(`Saved rate "${desc}" (${money(rate)}/${unit})!`);
+      }
+    } catch (e) { toast(e.message); }
+  };
+  document.getElementById('nr-save-add').onclick = () => addNewRate(true);
+  document.getElementById('nr-save-only').onclick = () => addNewRate(false);
+
   document.getElementById('doc-vat-on').addEventListener('change', recalc);
   document.getElementById('add-line-btn').onclick = () => addRow({ description: '', qty: 1, unit: 'item', unit_rate: 0 });
   document.getElementById('pl-picker').onchange = e => {
     if (e.target.value === '') return;
-    const p = priceList[Number(e.target.value)];
+    const p = getPriceList()[Number(e.target.value)];
     if (p) addRow({ description: p.description, qty: 1, unit: p.unit, unit_rate: p.rate });
     e.target.value = '';
   };
 
+  const findCalcRate = (needle, fallback) => {
+    const match = getPriceList().find(p => String(p.description || '').toLowerCase().includes(needle) && String(p.unit || '') === 'm²');
+    return match && Number(match.rate) > 0 ? Number(match.rate) : fallback;
+  };
   document.getElementById('c-add-walls').onclick = () => {
     const l = Number(document.getElementById('c-len').value) || 0;
     const w = Number(document.getElementById('c-wid').value) || 0;
@@ -1934,17 +2287,17 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
     const op = Number(document.getElementById('c-opn').value) || 0;
     const area = Math.max(0, Math.round((2 * (l + w) * h - op) * 10) / 10);
     if (area <= 0) return toast('Enter length & width in metres first.');
-    addRow({ description: `Skim walls (${l}m × ${w}m × ${h}m room)`, qty: area, unit: 'm²', unit_rate: 10 });
+    addRow({ description: `Skim walls (${l}m × ${w}m × ${h}m room)`, qty: area, unit: 'm²', unit_rate: findCalcRate('skim walls', 10) });
   };
   document.getElementById('c-add-ceil').onclick = () => {
     const l = Number(document.getElementById('c-len').value) || 0;
     const w = Number(document.getElementById('c-wid').value) || 0;
     const area = Math.round(l * w * 10) / 10;
     if (area <= 0) return toast('Enter length & width in metres first.');
-    addRow({ description: `Skim ceiling (${l}m × ${w}m room)`, qty: area, unit: 'm²', unit_rate: 12 });
+    addRow({ description: `Skim ceiling (${l}m × ${w}m room)`, qty: area, unit: 'm²', unit_rate: findCalcRate('skim ceiling', 12) });
   };
 
-  const saveDoc = async (mode = 'save') => {
+  const collectDocPayload = () => {
     const lineItems = [...itemsWrap.querySelectorAll('.line-row')].map(r => ({
       description: r.querySelector('.li-desc').value.trim(),
       qty: Number(r.querySelector('.li-qty').value) || 0,
@@ -1963,31 +2316,36 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
       };
     }
 
+    return {
+      bankPayload,
+      payload: {
+        id: existing?.id || 0,
+        booking_id: existing?.booking_id || fromBooking?.id || null,
+        quote_id: existing?.quote_id || null,
+        invoice_number: !isQuote ? (document.getElementById('doc-inv-num')?.value.trim() || '') : undefined,
+        bank_details: bankPayload,
+        customer_name: document.getElementById('doc-name').value.trim(),
+        customer_email: document.getElementById('doc-email').value.trim(),
+        customer_phone: document.getElementById('doc-phone').value.trim(),
+        customer_addr: document.getElementById('doc-addr').value.trim(),
+        job_title: document.getElementById('doc-title').value.trim(),
+        issue_date: document.getElementById('doc-issue').value,
+        valid_until: isQuote ? document.getElementById('doc-due').value : undefined,
+        due_date: !isQuote ? document.getElementById('doc-due').value : undefined,
+        work_date: isQuote ? (document.getElementById('doc-work-date')?.value || '') : undefined,
+        work_end_date: isQuote ? (document.getElementById('doc-work-end')?.value || '') : undefined,
+        vat_rate: vr,
+        notes: document.getElementById('doc-notes').value,
+        items: lineItems,
+      },
+    };
+  };
+
+  const saveDoc = async (mode = 'save') => {
+    const { bankPayload, payload } = collectDocPayload();
     try {
       const endpoint = isQuote ? 'admin/quotes' : 'admin/invoices';
-      const saved = await api(endpoint, {
-        method: 'POST',
-        body: {
-          id: existing?.id || 0,
-          booking_id: existing?.booking_id || fromBooking?.id || null,
-          quote_id: existing?.quote_id || null,
-          invoice_number: !isQuote ? (document.getElementById('doc-inv-num')?.value.trim() || '') : undefined,
-          bank_details: bankPayload,
-          customer_name: document.getElementById('doc-name').value.trim(),
-          customer_email: document.getElementById('doc-email').value.trim(),
-          customer_phone: document.getElementById('doc-phone').value.trim(),
-          customer_addr: document.getElementById('doc-addr').value.trim(),
-          job_title: document.getElementById('doc-title').value.trim(),
-          issue_date: document.getElementById('doc-issue').value,
-          valid_until: isQuote ? document.getElementById('doc-due').value : undefined,
-          due_date: !isQuote ? document.getElementById('doc-due').value : undefined,
-          work_date: isQuote ? (document.getElementById('doc-work-date')?.value || '') : undefined,
-          work_end_date: isQuote ? (document.getElementById('doc-work-end')?.value || '') : undefined,
-          vat_rate: vr,
-          notes: document.getElementById('doc-notes').value,
-          items: lineItems,
-        },
-      });
+      const saved = await api(endpoint, { method: 'POST', body: payload });
       if (!isQuote && bankPayload && state.settingsData?.settings) {
         Object.assign(state.settingsData.settings, bankPayload);
       }
@@ -2007,6 +2365,14 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
             toast('Quote saved, photo upload error: ' + pe.message);
           }
         }
+      }
+      if (mode === 'convert' && isQuote) {
+        const conv = await api(`admin/quotes/${rec.id}/to-invoice`, { method: 'POST' });
+        closeModal();
+        toast(conv.already_exists ? `Opened existing invoice ${conv.invoice.invoice_number}` : `Created invoice ${conv.invoice.invoice_number}!`);
+        await switchTab('invoices');
+        setTimeout(() => openDocModal('invoice', conv.invoice), 150);
+        return;
       }
       if (mode === 'send') {
         const mailRes = await api(`${endpoint}/${rec.id}/send`, { method: 'POST' });
@@ -2032,6 +2398,29 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
   document.getElementById('doc-save-btn').onclick = () => saveDoc('save');
   document.getElementById('doc-save-pdf-btn').onclick = () => saveDoc('pdf');
   document.getElementById('doc-save-send-btn').onclick = () => saveDoc('send');
+
+  document.getElementById('doc-to-invoice-btn')?.addEventListener('click', () => {
+    if (!confirm(`Save changes, mark work complete, and turn quote ${existing.quote_number} into an invoice?`)) return;
+    saveDoc('convert');
+  });
+  document.getElementById('doc-open-inv-btn')?.addEventListener('click', async () => {
+    const invId = Number(existing.invoice_id);
+    closeModal();
+    await switchTab('invoices');
+    const inv = state.invoices.find(x => x.id === invId);
+    if (inv) setTimeout(() => openDocModal('invoice', inv), 120);
+  });
+  document.getElementById('doc-delete-btn')?.addEventListener('click', async () => {
+    const num = isQuote ? existing.quote_number : existing.invoice_number;
+    if (!confirm(`Delete ${isQuote ? 'quote' : 'invoice'} ${num}? This cannot be undone.`)) return;
+    try {
+      await api(`${isQuote ? 'admin/quotes' : 'admin/invoices'}/${existing.id}`, { method: 'DELETE' });
+      closeModal();
+      toast(`${isQuote ? 'Quote' : 'Invoice'} deleted`);
+      if (state.tab === 'calendar') renderCalendar(document.getElementById('main-content'));
+      else switchTab(isQuote ? 'quotes' : 'invoices');
+    } catch (e) { toast(e.message); }
+  });
 }
 
 /* ---------- 4b. Reports & Interactive Slicers ---------- */
@@ -3106,6 +3495,46 @@ async function renderSettings(main) {
         </div>`}
     </div>
 
+    <div class="panel" id="rates-settings-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h2 style="margin:0">Saved Rates &amp; Price List</h2>
+        <button type="button" class="btn btn-green btn-sm" id="sr-save-all">Save All Rates</button>
+      </div>
+      <p style="font-size:0.86rem;color:var(--ink-500);margin-top:0">Used automatically in the Quote and Invoice rate pickers and the room m&sup2; calculator. You can also add or edit rates directly inside any Quote or Invoice.</p>
+      <div class="rate-add-box" style="margin-bottom:12px">
+        <div class="field" style="margin-bottom:8px">
+          <label for="sr-new-desc">Add New Rate</label>
+          <input id="sr-new-desc" type="text" placeholder="e.g. Skim hallway &amp; landing">
+        </div>
+        <div class="form-row">
+          <div class="field" style="margin-bottom:8px">
+            <label for="sr-new-unit">Unit</label>
+            <select id="sr-new-unit">${['m²','m','day','room','item','hr','job'].map(u => `<option value="${u}">${u}</option>`).join('')}</select>
+          </div>
+          <div class="field" style="margin-bottom:8px">
+            <label for="sr-new-rate">Rate (£)</label>
+            <input id="sr-new-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="sr-add-btn">+ Add Rate</button>
+      </div>
+      <div class="rates-drawer-list" id="sr-list">
+        ${(data.price_list || []).map(p => {
+          const uList = ['m²','m','day','room','item','hr','job'];
+          const opts = uList.includes(p.unit) ? uList : [p.unit, ...uList];
+          return `
+            <div class="rate-settings-row" data-sr-id="${p.id}">
+              <input type="text" class="sr-desc" value="${esc(p.description)}" aria-label="Rate description">
+              <div class="rate-edit-controls">
+                <select class="sr-unit" aria-label="Rate unit">${opts.map(u => `<option ${p.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+                <input type="number" step="0.01" min="0" inputmode="decimal" class="rate-edit-val sr-rate" value="${Number(p.rate || 0).toFixed(2)}" aria-label="Rate £">
+                <button type="button" class="btn btn-danger btn-sm sr-del-btn" title="Delete rate">Delete</button>
+              </div>
+            </div>`;
+        }).join('') || '<div class="empty-state" style="padding:14px">No saved rates yet. Add one above!</div>'}
+      </div>
+    </div>
+
     <form id="settings-form">
       <div class="panel">
         <h2>Business Details</h2>
@@ -3275,6 +3704,48 @@ async function renderSettings(main) {
       renderSettings(main);
     } catch (e) { toast(e.message); }
   };
+
+  document.getElementById('sr-add-btn')?.addEventListener('click', async () => {
+    const description = document.getElementById('sr-new-desc').value.trim();
+    const unit = document.getElementById('sr-new-unit').value;
+    const rate = Math.max(0, Number(document.getElementById('sr-new-rate').value) || 0);
+    if (!description) return toast('Enter a rate description first.');
+    try {
+      const res = await api('admin/price-list/add', { method: 'POST', body: { description, unit, rate } });
+      setPriceList(res.price_list);
+      toast(`Added rate "${description}"!`);
+      renderSettings(main);
+    } catch (e) { toast(e.message); }
+  });
+
+  document.getElementById('sr-save-all')?.addEventListener('click', async () => {
+    const items = [...main.querySelectorAll('.rate-settings-row')].map(row => ({
+      description: row.querySelector('.sr-desc').value.trim(),
+      unit: row.querySelector('.sr-unit').value,
+      rate: Math.max(0, Number(row.querySelector('.sr-rate').value) || 0),
+    })).filter(x => x.description !== '');
+    try {
+      const res = await api('admin/price-list', { method: 'POST', body: { items } });
+      setPriceList(res.price_list);
+      toast('Saved all rates!');
+      renderSettings(main);
+    } catch (e) { toast(e.message); }
+  });
+
+  main.querySelectorAll('.sr-del-btn').forEach(btn => {
+    btn.onclick = async () => {
+      const row = btn.closest('.rate-settings-row');
+      const id = Number(row?.dataset.srId);
+      const label = row?.querySelector('.sr-desc')?.value || 'this rate';
+      if (!confirm(`Delete saved rate "${label}"?`)) return;
+      try {
+        const res = await api(`admin/price-list/${id}`, { method: 'DELETE' });
+        setPriceList(res.price_list);
+        toast('Rate deleted');
+        renderSettings(main);
+      } catch (e) { toast(e.message); }
+    };
+  });
 
   document.getElementById('pw-form').addEventListener('submit', async e => {
     e.preventDefault();

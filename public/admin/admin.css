@@ -1405,5 +1405,264 @@ table.data td.num, table.data th.num { text-align: right; white-space: nowrap; }
   margin-bottom: 8px;
 }
 
+/* Clickable Dashboard KPI cards */
+.stat-card-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: left;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  width: 100%;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+.stat-card-btn:hover,
+.stat-card-btn:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(2, 35, 18, 0.12);
+  border-color: var(--gold-500);
+  outline: none;
+}
 
+/* Rates Toolbar & Collapsible Drawer (Quotes / Invoices / Settings) */
+.rates-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.rates-toolbar-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+}
+.rates-toolbar-controls select {
+  padding: 6px 8px;
+  border: 1.5px solid var(--plaster-300);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-family: var(--font-sans);
+  background: #fff;
+  max-width: 100%;
+  min-width: 0;
+}
+.rates-drawer {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1.5px solid var(--green-700);
+  background: var(--green-100);
+}
+.rates-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rates-drawer-head strong {
+  color: var(--green-950);
+  font-size: 0.94rem;
+}
+.rate-add-box {
+  background: #fff;
+  border: 1px solid var(--plaster-200);
+  border-radius: 8px;
+  padding: 12px;
+}
+.rates-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.rate-edit-row,
+.rate-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--plaster-200);
+  border-radius: 8px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+.rate-edit-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.rate-edit-info strong {
+  font-size: 0.86rem;
+  color: var(--green-950);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.rate-edit-info small {
+  font-size: 0.76rem;
+  color: var(--ink-500);
+}
+.rate-edit-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.rate-edit-val {
+  width: 82px;
+  padding: 6px 8px;
+  border: 1.5px solid var(--plaster-300);
+  border-radius: 6px;
+  font-size: 0.88rem;
+  font-family: var(--font-sans);
+  text-align: right;
+  background: #fff;
+}
+.sr-desc {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1.5px solid var(--plaster-300);
+  border-radius: 6px;
+  font-size: 0.88rem;
+  font-family: var(--font-sans);
+  background: #fff;
+}
+.sr-unit {
+  padding: 6px 6px;
+  border: 1.5px solid var(--plaster-300);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-family: var(--font-sans);
+  background: #fff;
+}
+#sr-list {
+  max-height: none;
+}
 
+/* Upgraded labeled line-item cards in Quote/Invoice modal */
+.line-items .line-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 11px 12px;
+  background: var(--plaster-50);
+  border: 1.5px solid var(--plaster-200);
+  border-radius: 8px;
+}
+.line-row-desc,
+.li-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.line-row-desc label,
+.li-cell label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-500);
+}
+.line-row-nums {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+.li-cell-total .line-total {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 8px;
+  background: #fff;
+  border: 1px solid var(--plaster-200);
+  border-radius: 5px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--green-950);
+}
+.line-row-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--plaster-200);
+}
+
+/* Modal secondary action row (Turn into Invoice / Delete) */
+.doc-modal-secondary-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--plaster-200);
+}
+
+@media (max-width: 640px) {
+  .rates-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rates-toolbar-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+  .rates-toolbar-controls select {
+    grid-column: 1 / -1;
+    width: 100%;
+    font-size: 16px;
+    padding: 8px 10px;
+  }
+  .rate-edit-row,
+  .rate-settings-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rate-edit-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .rate-edit-val {
+    flex: 1 1 90px;
+    font-size: 16px;
+  }
+  .sr-desc,
+  .sr-unit {
+    font-size: 16px;
+  }
+  .line-row-nums {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .line-items .line-row input,
+  .line-items .line-row select {
+    font-size: 16px;
+    padding: 8px 9px;
+  }
+  .li-cell-total .line-total {
+    height: 41px;
+  }
+  .modal-foot .btn {
+    flex: 1 1 auto;
+  }
+  .doc-modal-secondary-row .btn {
+    flex: 1 1 auto;
+  }
+}
