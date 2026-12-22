@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /api/
+Disallow: /view.php
+
+Sitemap: https://johnkildunneplastering.co.uk/sitemap.xml

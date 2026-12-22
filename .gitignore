@@ -1,0 +1,18 @@
+# Secrets & local runtime files
+app/config.php
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.log
+data/*.json
+
+# Customer & admin uploads (keep directories via .gitkeep)
+public/uploads/bookings/*
+!public/uploads/bookings/.gitkeep
+public/uploads/gallery/*
+!public/uploads/gallery/.gitkeep
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp

@@ -1,0 +1,888 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../app/bootstrap.php';
+
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+$route = preg_replace('#^/api/?#', '', $uriPath);
+$route = trim((string)$route, '/');
+
+// Support query fallback for convenience
+if ($route === '' && isset($_GET['r'])) {
+    $route = trim((string)$_GET['r'], '/');
+}
+
+/* ---------- Helper functions for quote & invoice totals ---------- */
+
+function compute_items(array $rawItems, float $vatRate): array
+{
+    $items = [];
+    $sub = 0.0;
+    foreach ($rawItems as $i => $it) {
+        $desc = trim((string)($it['description'] ?? ''));
+        if ($desc === '') continue;
+        $qty = max(0, (float)($it['qty'] ?? 1));
+        $unit = trim((string)($it['unit'] ?? 'item')) ?: 'item';
+        $rate = max(0, (float)($it['unit_rate'] ?? $it['rate'] ?? 0));
+        $line = round($qty * $rate, 2);
+        $sub += $line;
+        $items[] = [
+            'description' => $desc,
+            'qty'         => $qty,
+            'unit'        => $unit,
+            'unit_rate'   => $rate,
+            'line_total'  => $line,
+            'sort_order'  => $i + 1,
+        ];
+    }
+    $sub = round($sub, 2);
+    $vatAmt = round($sub * ($vatRate / 100), 2);
+    $total = round($sub + $vatAmt, 2);
+    return ['items' => $items, 'subtotal' => $sub, 'vat_rate' => $vatRate, 'vat_amount' => $vatAmt, 'total' => $total];
+}
+
+function hydrate_quote(array $row): array
+{
+    $row['items'] = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$row['id']])->fetchAll();
+    $row['view_url'] = base_url() . '/view.php?type=quote&token=' . urlencode($row['token']);
+    return $row;
+}
+
+function hydrate_invoice(array $row): array
+{
+    $row['items'] = q('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id', [$row['id']])->fetchAll();
+    $row['payments'] = q('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY paid_date DESC, id DESC', [$row['id']])->fetchAll();
+    $paid = round(array_reduce($row['payments'], fn($acc, $p) => $acc + (float)$p['amount'], 0.0), 2);
+    $row['amount_paid'] = $paid;
+    $row['balance'] = max(0.0, round((float)$row['total'] - $paid, 2));
+    if ($row['balance'] <= 0.004 && (float)$row['total'] > 0) {
+        $row['computed_status'] = 'paid';
+    } elseif ($row['due_date'] !== '' && $row['due_date'] < date('Y-m-d') && $row['balance'] > 0.004) {
+        $row['computed_status'] = 'overdue';
+    } elseif ($paid > 0) {
+        $row['computed_status'] = 'part_paid';
+    } else {
+        $row['computed_status'] = $row['status'] === 'sent' ? 'unpaid' : 'draft';
+    }
+    $row['view_url'] = base_url() . '/view.php?type=invoice&token=' . urlencode($row['token']);
+    return $row;
+}
+
+function recalc_invoice_paid(int $invoiceId): void
+{
+    $inv = q('SELECT total, status, paid_at FROM invoices WHERE id = ?', [$invoiceId])->fetch();
+    if (!$inv) return;
+    $paid = round((float)q('SELECT COALESCE(SUM(amount), 0) FROM invoice_payments WHERE invoice_id = ?', [$invoiceId])->fetchColumn(), 2);
+    $total = (float)$inv['total'];
+    $status = $inv['status'];
+    $paidAt = $inv['paid_at'];
+    if ($paid >= $total - 0.004 && $total > 0) {
+        $status = 'paid';
+        $paidAt = $paidAt ?: date('c');
+    } elseif ($paid > 0) {
+        $status = 'part_paid';
+        $paidAt = null;
+    } elseif ($status === 'paid' || $status === 'part_paid') {
+        $status = 'sent';
+        $paidAt = null;
+    }
+    q('UPDATE invoices SET amount_paid = ?, status = ?, paid_at = ?, updated_at = ? WHERE id = ?', [$paid, $status, $paidAt, date('c'), $invoiceId]);
+}
+
+/* ---------- Public Routes ---------- */
+
+try {
+    // 1. Customer Quote Booking Submission
+    if ($route === 'book-quote' && $method === 'POST') {
+        // Honeypot check
+        if (!empty($_POST['website_url'])) {
+            json_out(['ok' => true, 'ref' => 'JKP-OK']);
+        }
+        if (!check_rate_limit('book_quote', 8, 3600)) {
+            json_out(['error' => 'Too many requests from your connection. Please call John directly on ' . get_setting('phone', '07832 109650') . '.'], 429);
+        }
+
+        $name = trim((string)($_POST['customer_name'] ?? ''));
+        $phone = trim((string)($_POST['phone'] ?? ''));
+        $email = trim((string)($_POST['email'] ?? ''));
+        $address = trim((string)($_POST['address'] ?? ''));
+        $postcode = strtoupper(trim((string)($_POST['postcode'] ?? '')));
+        $service = trim((string)($_POST['service_type'] ?? 'Skimming & Re-Skimming'));
+        $scope = trim((string)($_POST['room_scope'] ?? ''));
+        $desc = trim((string)($_POST['description'] ?? ''));
+        $prefDate = trim((string)($_POST['preferred_date'] ?? ''));
+        $prefSlot = trim((string)($_POST['preferred_slot'] ?? 'Flexible'));
+        $altDate = trim((string)($_POST['alt_date'] ?? ''));
+
+        if ($name === '' || mb_strlen($name) < 2) json_out(['error' => 'Please enter your name.'], 422);
+        if ($phone === '' || strlen(preg_replace('/\D/', '', $phone) ?? '') < 7) json_out(['error' => 'Please enter a valid phone number so John can contact you.'], 422);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) json_out(['error' => 'Please enter a valid email address (used for your quote and invoice).'], 422);
+        if ($postcode === '' && $address === '') json_out(['error' => 'Please enter your postcode or area so John knows where the job is.'], 422);
+
+        // Save up to 4 optional job photos
+        $savedPhotos = [];
+        $destDir = PUBLIC_ROOT . '/uploads/bookings';
+        if (!empty($_FILES['photos']['name']) && is_array($_FILES['photos']['name'])) {
+            $count = min(4, count($_FILES['photos']['name']));
+            for ($i = 0; $i < $count; $i++) {
+                if (($_FILES['photos']['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+                if (($_FILES['photos']['size'][$i] ?? 0) > 12 * 1024 * 1024) continue;
+                $tmp = $_FILES['photos']['tmp_name'][$i];
+                $base = 'bk-' . date('YmdHis') . '-' . bin2hex(random_bytes(4));
+                $res = save_resized_image($tmp, $destDir, $base, 1280, 480);
+                if ($res) {
+                    $savedPhotos[] = '/uploads/bookings/' . $res['filename'];
+                }
+            }
+        }
+
+        $ref = next_ref('booking_prefix', 'next_booking_num', 'JKP-');
+        $now = date('c');
+        q(
+            'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, alt_date, photos_json, status, source, ip_address, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$ref, $name, $phone, $email, $address, $postcode, $service, $scope, $desc, $prefDate, $prefSlot, $altDate, json_encode($savedPhotos), 'new', 'website', client_ip(), $now, $now]
+        );
+        $booking = q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch();
+        send_booking_emails($booking);
+
+        json_out([
+            'ok' => true,
+            'ref' => $ref,
+            'message' => 'Thank you! Your quote request has been received. John will be in touch shortly to confirm your visit.',
+        ], 201);
+    }
+
+    // 2. Customer Accepts Quote Online
+    if ($route === 'quote/accept' && $method === 'POST') {
+        $in = json_body();
+        $token = trim((string)($in['token'] ?? ''));
+        $byName = trim((string)($in['name'] ?? ''));
+        if ($token === '') json_out(['error' => 'Missing quote token.'], 400);
+        $quote = q('SELECT * FROM quotes WHERE token = ?', [$token])->fetch();
+        if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+        if ($quote['status'] === 'accepted') json_out(['ok' => true, 'already' => true]);
+
+        $now = date('c');
+        $by = $byName !== '' ? $byName : $quote['customer_name'];
+        q('UPDATE quotes SET status = ?, accepted_at = ?, accepted_by = ?, updated_at = ? WHERE id = ?', ['accepted', $now, $by, $now, $quote['id']]);
+        if (!empty($quote['booking_id'])) {
+            q('UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?', ['booked', $now, $quote['booking_id']]);
+        }
+
+        // Notify John
+        $adminEmail = get_setting('email', 'Johnkildunne@gmail.com');
+        $body = '<p><strong>' . h($by) . '</strong> has accepted quote <strong>' . h($quote['quote_number']) . '</strong> (' . money((float)$quote['total']) . ') online.</p>';
+        send_mail($adminEmail, "Quote Accepted: {$quote['quote_number']} — {$quote['customer_name']}", "$by accepted quote {$quote['quote_number']} (" . money((float)$quote['total']) . ") online.", email_shell('Quote Accepted!', $body, 'Open Admin Portal', base_url() . '/admin/#quotes'));
+
+        json_out(['ok' => true, 'accepted_at' => $now, 'accepted_by' => $by]);
+    }
+
+    // 3. Dynamic sitemap.xml
+    if ($route === 'sitemap.xml' && $method === 'GET') {
+        header('Content-Type: application/xml; charset=utf-8');
+        $base = base_url();
+        $lastmod = date('Y-m-d');
+        echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+        echo "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+        echo "  <url><loc>" . h($base . '/') . "</loc><lastmod>$lastmod</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n";
+        echo "</urlset>\n";
+        exit;
+    }
+
+    // 4. Auth status / Setup / Login / Logout
+    if ($route === 'auth/status' && $method === 'GET') {
+        $admin = current_admin();
+        json_out([
+            'has_admin' => has_admin(),
+            'authenticated' => $admin !== null,
+            'admin' => $admin,
+            'csrf' => csrf_token(),
+            'default_email' => get_setting('email', 'Johnkildunne@gmail.com'),
+        ]);
+    }
+
+    if ($route === 'auth/setup' && $method === 'POST') {
+        if (has_admin()) json_out(['error' => 'Admin account is already set up. Please sign in.'], 409);
+        $in = json_body();
+        $email = trim((string)($in['email'] ?? get_setting('email', 'Johnkildunne@gmail.com')));
+        $name = trim((string)($in['name'] ?? 'John Kildunne'));
+        $pass = (string)($in['password'] ?? '');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) json_out(['error' => 'Please enter a valid email address.'], 422);
+        if (strlen($pass) < 8) json_out(['error' => 'Password must be at least 8 characters long.'], 422);
+
+        $hash = password_hash($pass, PASSWORD_DEFAULT);
+        q('INSERT INTO admins (email, name, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)', [$email, $name, $hash, date('c'), date('c')]);
+        $id = (int)db()->lastInsertId();
+        start_app_session();
+        session_regenerate_id(true);
+        $_SESSION['admin_id'] = $id;
+        json_out(['ok' => true, 'csrf' => csrf_token(), 'admin' => ['id' => $id, 'email' => $email, 'name' => $name]]);
+    }
+
+    if ($route === 'auth/login' && $method === 'POST') {
+        if (!check_rate_limit('admin_login', 12, 900)) {
+            json_out(['error' => 'Too many login attempts. Please wait 15 minutes and try again.'], 429);
+        }
+        $in = json_body();
+        $email = trim((string)($in['email'] ?? ''));
+        $pass = (string)($in['password'] ?? '');
+        $admin = q('SELECT * FROM admins WHERE email = ?', [$email])->fetch();
+        if (!$admin || !password_verify($pass, (string)$admin['password_hash'])) {
+            json_out(['error' => 'Incorrect email or password.'], 401);
+        }
+        q('UPDATE admins SET last_login_at = ? WHERE id = ?', [date('c'), $admin['id']]);
+        start_app_session();
+        session_regenerate_id(true);
+        $_SESSION['admin_id'] = (int)$admin['id'];
+        json_out([
+            'ok' => true,
+            'csrf' => csrf_token(),
+            'admin' => ['id' => (int)$admin['id'], 'email' => $admin['email'], 'name' => $admin['name']],
+        ]);
+    }
+
+    if ($route === 'auth/logout' && $method === 'POST') {
+        start_app_session();
+        $_SESSION = [];
+        session_destroy();
+        json_out(['ok' => true]);
+    }
+
+    /* ---------- Protected Admin Routes ---------- */
+
+    if (str_starts_with($route, 'admin/')) {
+        $admin = require_admin();
+        if (!in_array($method, ['GET', 'HEAD'], true)) {
+            verify_csrf();
+        }
+
+        // Dashboard Overview
+        if ($route === 'admin/dashboard' && $method === 'GET') {
+            $monthStart = date('Y-m-01');
+            $newBookings = (int)q("SELECT COUNT(*) FROM bookings WHERE status = 'new'")->fetchColumn();
+            $visitBookings = (int)q("SELECT COUNT(*) FROM bookings WHERE status = 'visit_booked'")->fetchColumn();
+            $openQuotes = (int)q("SELECT COUNT(*) FROM quotes WHERE status IN ('draft','sent')")->fetchColumn();
+            $openQuotesVal = (float)q("SELECT COALESCE(SUM(total), 0) FROM quotes WHERE status IN ('draft','sent')")->fetchColumn();
+
+            $unpaidInvoices = q("SELECT id, total, amount_paid, due_date, status FROM invoices WHERE status != 'paid'")->fetchAll();
+            $owedTotal = 0.0;
+            $overdueTotal = 0.0;
+            $overdueCount = 0;
+            $today = date('Y-m-d');
+            foreach ($unpaidInvoices as $inv) {
+                $bal = max(0.0, (float)$inv['total'] - (float)$inv['amount_paid']);
+                if ($bal <= 0.004) continue;
+                $owedTotal += $bal;
+                if ($inv['due_date'] !== '' && $inv['due_date'] < $today) {
+                    $overdueTotal += $bal;
+                    $overdueCount++;
+                }
+            }
+            $paidThisMonth = (float)q('SELECT COALESCE(SUM(amount), 0) FROM invoice_payments WHERE paid_date >= ?', [$monthStart])->fetchColumn();
+            $recentBookings = q("SELECT * FROM bookings WHERE status NOT IN ('archived','paid') ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'visit_booked' THEN 1 WHEN 'quoted' THEN 2 WHEN 'booked' THEN 3 ELSE 4 END, created_at DESC LIMIT 10")->fetchAll();
+            foreach ($recentBookings as &$b) {
+                $b['photos'] = json_decode((string)$b['photos_json'], true) ?: [];
+                $b['whatsapp_url'] = whatsapp_url((string)$b['phone'], "Hi {$b['customer_name']}, it's John Kildunne Plastering regarding your quote request ({$b['ref']}).");
+            }
+            $photosCount = (int)q('SELECT COUNT(*) FROM photos WHERE is_visible = 1')->fetchColumn();
+            $samplePhotos = (int)q("SELECT COUNT(*) FROM photos WHERE source = 'sample'")->fetchColumn();
+            $mailPassSet = trim(mail_config()['smtp_pass']) !== '';
+
+            json_out([
+                'stats' => [
+                    'new_bookings'    => $newBookings,
+                    'visits_booked'   => $visitBookings,
+                    'open_quotes'     => $openQuotes,
+                    'open_quotes_val' => round($openQuotesVal, 2),
+                    'owed_total'      => round($owedTotal, 2),
+                    'overdue_total'   => round($overdueTotal, 2),
+                    'overdue_count'   => $overdueCount,
+                    'paid_this_month' => round($paidThisMonth, 2),
+                    'photos_visible'  => $photosCount,
+                    'sample_photos'   => $samplePhotos,
+                ],
+                'recent_bookings' => $recentBookings,
+                'mail_configured' => $mailPassSet,
+                'google_configured' => trim(get_setting('google_api_key')) !== '',
+            ]);
+        }
+
+        // Bookings CRUD
+        if ($route === 'admin/bookings' && $method === 'GET') {
+            $status = trim((string)($_GET['status'] ?? ''));
+            if ($status !== '' && $status !== 'all') {
+                $rows = q('SELECT * FROM bookings WHERE status = ? ORDER BY created_at DESC', [$status])->fetchAll();
+            } else {
+                $rows = q('SELECT * FROM bookings ORDER BY created_at DESC')->fetchAll();
+            }
+            foreach ($rows as &$b) {
+                $b['photos'] = json_decode((string)$b['photos_json'], true) ?: [];
+                $b['whatsapp_url'] = whatsapp_url((string)$b['phone'], "Hi {$b['customer_name']}, it's John Kildunne Plastering regarding your quote request ({$b['ref']}).");
+            }
+            json_out(['bookings' => $rows]);
+        }
+
+        if ($route === 'admin/bookings' && $method === 'POST') {
+            $in = json_body();
+            $name = trim((string)($in['customer_name'] ?? ''));
+            if ($name === '') json_out(['error' => 'Customer name is required.'], 422);
+            $ref = next_ref('booking_prefix', 'next_booking_num', 'JKP-');
+            $now = date('c');
+            q(
+                'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, confirmed_visit, status, admin_notes, source, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [
+                    $ref,
+                    $name,
+                    trim((string)($in['phone'] ?? '')),
+                    trim((string)($in['email'] ?? '')),
+                    trim((string)($in['address'] ?? '')),
+                    strtoupper(trim((string)($in['postcode'] ?? ''))),
+                    trim((string)($in['service_type'] ?? 'Skimming & Re-Skimming')),
+                    trim((string)($in['room_scope'] ?? '')),
+                    trim((string)($in['description'] ?? '')),
+                    trim((string)($in['preferred_date'] ?? '')),
+                    trim((string)($in['preferred_slot'] ?? 'Flexible')),
+                    trim((string)($in['confirmed_visit'] ?? '')),
+                    trim((string)($in['status'] ?? 'new')),
+                    trim((string)($in['admin_notes'] ?? '')),
+                    'manual',
+                    $now,
+                    $now,
+                ]
+            );
+            json_out(['ok' => true, 'booking' => q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch()], 201);
+        }
+
+        if (preg_match('#^admin/bookings/(\d+)$#', $route, $m)) {
+            $id = (int)$m[1];
+            if ($method === 'PUT' || $method === 'PATCH') {
+                $booking = q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch();
+                if (!$booking) json_out(['error' => 'Booking not found.'], 404);
+                $in = json_body();
+                $status = trim((string)($in['status'] ?? $booking['status']));
+                $notes = (string)($in['admin_notes'] ?? $booking['admin_notes']);
+                $visit = trim((string)($in['confirmed_visit'] ?? $booking['confirmed_visit']));
+                q('UPDATE bookings SET status = ?, admin_notes = ?, confirmed_visit = ?, updated_at = ? WHERE id = ?', [$status, $notes, $visit, date('c'), $id]);
+
+                $mailRes = null;
+                if (!empty($in['send_visit_email']) && $visit !== '' && filter_var($booking['email'], FILTER_VALIDATE_EMAIL)) {
+                    $mailRes = send_visit_confirmation_email($booking, $visit);
+                }
+                json_out(['ok' => true, 'booking' => q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch(), 'mail' => $mailRes]);
+            }
+            if ($method === 'DELETE') {
+                $booking = q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch();
+                if ($booking) {
+                    $photos = json_decode((string)$booking['photos_json'], true) ?: [];
+                    foreach ($photos as $p) {
+                        $full = PUBLIC_ROOT . '/uploads/bookings/' . basename((string)$p);
+                        if (is_file($full)) @unlink($full);
+                    }
+                    q('DELETE FROM bookings WHERE id = ?', [$id]);
+                }
+                json_out(['ok' => true]);
+            }
+        }
+
+        // Quotes CRUD & Email & Convert to Invoice
+        if ($route === 'admin/quotes' && $method === 'GET') {
+            $rows = q('SELECT * FROM quotes ORDER BY created_at DESC')->fetchAll();
+            $rows = array_map('hydrate_quote', $rows);
+            json_out(['quotes' => $rows]);
+        }
+
+        if ($route === 'admin/quotes' && $method === 'POST') {
+            $in = json_body();
+            $vatRate = !empty($in['vat_rate']) ? (float)$in['vat_rate'] : 0.0;
+            $calc = compute_items($in['items'] ?? [], $vatRate);
+            if (empty($calc['items'])) json_out(['error' => 'Please add at least one line item to the quote.'], 422);
+            $custName = trim((string)($in['customer_name'] ?? ''));
+            if ($custName === '') json_out(['error' => 'Customer name is required.'], 422);
+
+            $now = date('c');
+            $issue = trim((string)($in['issue_date'] ?? date('Y-m-d')));
+            $validDays = (int)get_setting('quote_valid_days', '30');
+            $validUntil = trim((string)($in['valid_until'] ?? date('Y-m-d', strtotime("+$validDays days"))));
+            $id = !empty($in['id']) ? (int)$in['id'] : 0;
+
+            if ($id > 0) {
+                $existing = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
+                if (!$existing) json_out(['error' => 'Quote not found.'], 404);
+                q(
+                    'UPDATE quotes SET customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, valid_until=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, terms=?, updated_at=? WHERE id=?',
+                    [
+                        $custName, trim((string)($in['customer_email'] ?? '')), trim((string)($in['customer_phone'] ?? '')),
+                        trim((string)($in['customer_addr'] ?? '')), trim((string)($in['job_title'] ?? '')),
+                        $issue, $validUntil, $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
+                        trim((string)($in['notes'] ?? '')), trim((string)($in['terms'] ?? get_setting('quote_terms'))), $now, $id,
+                    ]
+                );
+                q('DELETE FROM quote_items WHERE quote_id = ?', [$id]);
+            } else {
+                $num = next_ref('quote_prefix', 'next_quote_num', 'Q-');
+                $token = bin2hex(random_bytes(16));
+                $bookingId = !empty($in['booking_id']) ? (int)$in['booking_id'] : null;
+                q(
+                    'INSERT INTO quotes (quote_number, booking_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, valid_until, subtotal, vat_rate, vat_amount, total, notes, terms, status, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    [
+                        $num, $bookingId, $token, $custName, trim((string)($in['customer_email'] ?? '')),
+                        trim((string)($in['customer_phone'] ?? '')), trim((string)($in['customer_addr'] ?? '')),
+                        trim((string)($in['job_title'] ?? '')), $issue, $validUntil,
+                        $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
+                        trim((string)($in['notes'] ?? '')), trim((string)($in['terms'] ?? get_setting('quote_terms'))), 'draft', $now, $now,
+                    ]
+                );
+                $id = (int)db()->lastInsertId();
+            }
+            $itStmt = db()->prepare('INSERT INTO quote_items (quote_id, description, qty, unit, unit_rate, line_total, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            foreach ($calc['items'] as $it) {
+                $itStmt->execute([$id, $it['description'], $it['qty'], $it['unit'], $it['unit_rate'], $it['line_total'], $it['sort_order']]);
+            }
+            $quote = hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch());
+            json_out(['ok' => true, 'quote' => $quote]);
+        }
+
+        if (preg_match('#^admin/quotes/(\d+)/send$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $row = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
+            if (!$row) json_out(['error' => 'Quote not found.'], 404);
+            if (!filter_var($row['customer_email'], FILTER_VALIDATE_EMAIL)) {
+                json_out(['error' => 'Add a valid customer email address before emailing this quote.'], 422);
+            }
+            $quote = hydrate_quote($row);
+            $mail = send_quote_email($quote, $quote['items'], true);
+            if ($mail['ok']) {
+                $now = date('c');
+                q("UPDATE quotes SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = ?, updated_at = ? WHERE id = ?", [$now, $now, $id]);
+                if (!empty($row['booking_id'])) {
+                    q("UPDATE bookings SET status = CASE WHEN status IN ('new','visit_booked') THEN 'quoted' ELSE status END, updated_at = ? WHERE id = ?", [$now, $row['booking_id']]);
+                }
+            }
+            json_out(['ok' => $mail['ok'], 'mail' => $mail, 'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch())]);
+        }
+
+        if (preg_match('#^admin/quotes/(\d+)/to-invoice$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $quote = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
+            if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+            $items = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$id])->fetchAll();
+
+            $num = next_ref('invoice_prefix', 'next_invoice_num', 'INV-');
+            $token = bin2hex(random_bytes(16));
+            $termsDays = max(0, (int)get_setting('payment_terms_days', '14'));
+            $issue = date('Y-m-d');
+            $due = date('Y-m-d', strtotime("+$termsDays days"));
+            $now = date('c');
+            q(
+                'INSERT INTO invoices (invoice_number, booking_id, quote_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, due_date, subtotal, vat_rate, vat_amount, total, amount_paid, notes, status, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+                [
+                    $num, $quote['booking_id'], $quote['id'], $token,
+                    $quote['customer_name'], $quote['customer_email'], $quote['customer_phone'], $quote['customer_addr'],
+                    $quote['job_title'], $issue, $due,
+                    $quote['subtotal'], $quote['vat_rate'], $quote['vat_amount'], $quote['total'],
+                    get_setting('invoice_notes'), 'draft', $now, $now,
+                ]
+            );
+            $invId = (int)db()->lastInsertId();
+            $stmt = db()->prepare('INSERT INTO invoice_items (invoice_id, description, qty, unit, unit_rate, line_total, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            foreach ($items as $it) {
+                $stmt->execute([$invId, $it['description'], $it['qty'], $it['unit'], $it['unit_rate'], $it['line_total'], $it['sort_order']]);
+            }
+            if (!empty($quote['booking_id'])) {
+                q("UPDATE bookings SET status = 'invoiced', updated_at = ? WHERE id = ?", [$now, $quote['booking_id']]);
+            }
+            json_out(['ok' => true, 'invoice' => hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$invId])->fetch())], 201);
+        }
+
+        if (preg_match('#^admin/quotes/(\d+)$#', $route, $m) && $method === 'DELETE') {
+            q('DELETE FROM quotes WHERE id = ?', [(int)$m[1]]);
+            json_out(['ok' => true]);
+        }
+
+        // Invoices CRUD, Send, Payments, CSV Export
+        if ($route === 'admin/invoices/export' && $method === 'GET') {
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="john-kildunne-invoices-' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Invoice Number', 'Issue Date', 'Due Date', 'Customer', 'Email', 'Job', 'Subtotal', 'VAT', 'Total', 'Paid', 'Balance', 'Status']);
+            foreach (q('SELECT * FROM invoices ORDER BY issue_date DESC, id DESC')->fetchAll() as $row) {
+                $inv = hydrate_invoice($row);
+                fputcsv($out, [
+                    $inv['invoice_number'], $inv['issue_date'], $inv['due_date'],
+                    $inv['customer_name'], $inv['customer_email'], $inv['job_title'],
+                    number_format((float)$inv['subtotal'], 2, '.', ''),
+                    number_format((float)$inv['vat_amount'], 2, '.', ''),
+                    number_format((float)$inv['total'], 2, '.', ''),
+                    number_format((float)$inv['amount_paid'], 2, '.', ''),
+                    number_format((float)$inv['balance'], 2, '.', ''),
+                    $inv['computed_status'],
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
+        if ($route === 'admin/invoices' && $method === 'GET') {
+            $rows = q('SELECT * FROM invoices ORDER BY created_at DESC')->fetchAll();
+            json_out(['invoices' => array_map('hydrate_invoice', $rows)]);
+        }
+
+        if ($route === 'admin/invoices' && $method === 'POST') {
+            $in = json_body();
+            $vatRate = !empty($in['vat_rate']) ? (float)$in['vat_rate'] : 0.0;
+            $calc = compute_items($in['items'] ?? [], $vatRate);
+            if (empty($calc['items'])) json_out(['error' => 'Please add at least one line item to the invoice.'], 422);
+            $custName = trim((string)($in['customer_name'] ?? ''));
+            if ($custName === '') json_out(['error' => 'Customer name is required.'], 422);
+
+            $now = date('c');
+            $termsDays = max(0, (int)get_setting('payment_terms_days', '14'));
+            $issue = trim((string)($in['issue_date'] ?? date('Y-m-d')));
+            $due = trim((string)($in['due_date'] ?? date('Y-m-d', strtotime("+$termsDays days"))));
+            $id = !empty($in['id']) ? (int)$in['id'] : 0;
+
+            if ($id > 0) {
+                $existing = q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch();
+                if (!$existing) json_out(['error' => 'Invoice not found.'], 404);
+                q(
+                    'UPDATE invoices SET customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, due_date=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, updated_at=? WHERE id=?',
+                    [
+                        $custName, trim((string)($in['customer_email'] ?? '')), trim((string)($in['customer_phone'] ?? '')),
+                        trim((string)($in['customer_addr'] ?? '')), trim((string)($in['job_title'] ?? '')),
+                        $issue, $due, $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
+                        trim((string)($in['notes'] ?? get_setting('invoice_notes'))), $now, $id,
+                    ]
+                );
+                q('DELETE FROM invoice_items WHERE invoice_id = ?', [$id]);
+            } else {
+                $num = next_ref('invoice_prefix', 'next_invoice_num', 'INV-');
+                $token = bin2hex(random_bytes(16));
+                $bookingId = !empty($in['booking_id']) ? (int)$in['booking_id'] : null;
+                $quoteId = !empty($in['quote_id']) ? (int)$in['quote_id'] : null;
+                q(
+                    'INSERT INTO invoices (invoice_number, booking_id, quote_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, due_date, subtotal, vat_rate, vat_amount, total, amount_paid, notes, status, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+                    [
+                        $num, $bookingId, $quoteId, $token, $custName, trim((string)($in['customer_email'] ?? '')),
+                        trim((string)($in['customer_phone'] ?? '')), trim((string)($in['customer_addr'] ?? '')),
+                        trim((string)($in['job_title'] ?? '')), $issue, $due,
+                        $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
+                        trim((string)($in['notes'] ?? get_setting('invoice_notes'))), 'draft', $now, $now,
+                    ]
+                );
+                $id = (int)db()->lastInsertId();
+                if ($bookingId) {
+                    q("UPDATE bookings SET status = 'invoiced', updated_at = ? WHERE id = ?", [$now, $bookingId]);
+                }
+            }
+            $itStmt = db()->prepare('INSERT INTO invoice_items (invoice_id, description, qty, unit, unit_rate, line_total, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            foreach ($calc['items'] as $it) {
+                $itStmt->execute([$id, $it['description'], $it['qty'], $it['unit'], $it['unit_rate'], $it['line_total'], $it['sort_order']]);
+            }
+            recalc_invoice_paid($id);
+            json_out(['ok' => true, 'invoice' => hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch())]);
+        }
+
+        if (preg_match('#^admin/invoices/(\d+)/send$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $row = q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch();
+            if (!$row) json_out(['error' => 'Invoice not found.'], 404);
+            if (!filter_var($row['customer_email'], FILTER_VALIDATE_EMAIL)) {
+                json_out(['error' => 'Add a valid customer email address before emailing this invoice.'], 422);
+            }
+            $inv = hydrate_invoice($row);
+            $mail = send_invoice_email($inv, $inv['items'], true);
+            if ($mail['ok']) {
+                $now = date('c');
+                q("UPDATE invoices SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = ?, updated_at = ? WHERE id = ?", [$now, $now, $id]);
+                if (!empty($row['booking_id'])) {
+                    q("UPDATE bookings SET status = CASE WHEN status NOT IN ('paid') THEN 'invoiced' ELSE status END, updated_at = ? WHERE id = ?", [$now, $row['booking_id']]);
+                }
+            }
+            json_out(['ok' => $mail['ok'], 'mail' => $mail, 'invoice' => hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch())]);
+        }
+
+        if (preg_match('#^admin/invoices/(\d+)/payments$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $row = q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch();
+            if (!$row) json_out(['error' => 'Invoice not found.'], 404);
+            $in = json_body();
+            $amt = round((float)($in['amount'] ?? 0), 2);
+            if ($amt <= 0) json_out(['error' => 'Payment amount must be greater than zero.'], 422);
+            q(
+                'INSERT INTO invoice_payments (invoice_id, amount, method, paid_date, reference, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [
+                    $id, $amt, trim((string)($in['method'] ?? 'Bank transfer')),
+                    trim((string)($in['paid_date'] ?? date('Y-m-d'))),
+                    trim((string)($in['reference'] ?? $row['invoice_number'])),
+                    trim((string)($in['notes'] ?? '')), date('c'),
+                ]
+            );
+            recalc_invoice_paid($id);
+            $updated = hydrate_invoice(q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch());
+            if ($updated['computed_status'] === 'paid' && !empty($row['booking_id'])) {
+                q("UPDATE bookings SET status = 'paid', updated_at = ? WHERE id = ?", [date('c'), $row['booking_id']]);
+            }
+            json_out(['ok' => true, 'invoice' => $updated]);
+        }
+
+        if (preg_match('#^admin/invoices/(\d+)$#', $route, $m) && $method === 'DELETE') {
+            q('DELETE FROM invoices WHERE id = ?', [(int)$m[1]]);
+            json_out(['ok' => true]);
+        }
+
+        // Gallery / Photos Manager (upload, hide/show, caption, DELETE)
+        if ($route === 'admin/photos' && $method === 'GET') {
+            $rows = q('SELECT * FROM photos ORDER BY sort_order DESC, id DESC')->fetchAll();
+            foreach ($rows as &$p) {
+                $p['url'] = photo_url($p, false);
+                $p['thumb_url'] = photo_url($p, true);
+            }
+            json_out(['photos' => $rows]);
+        }
+
+        if ($route === 'admin/photos' && $method === 'POST') {
+            $destDir = PUBLIC_ROOT . '/uploads/gallery';
+            $category = trim((string)($_POST['category'] ?? 'skimming'));
+            $caption = trim((string)($_POST['caption'] ?? ''));
+            $added = [];
+            $now = date('c');
+
+            $files = $_FILES['photos'] ?? null;
+            if (!$files || empty($files['name'])) {
+                json_out(['error' => 'Please select at least one photo to upload.'], 422);
+            }
+            $names = is_array($files['name']) ? $files['name'] : [$files['name']];
+            $tmps = is_array($files['tmp_name']) ? $files['tmp_name'] : [$files['tmp_name']];
+            $errs = is_array($files['error']) ? $files['error'] : [$files['error']];
+
+            for ($i = 0; $i < count($names); $i++) {
+                if (($errs[$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+                $base = 'work-' . date('YmdHis') . '-' . bin2hex(random_bytes(4));
+                $saved = save_resized_image($tmps[$i], $destDir, $base, 1400, 680);
+                if ($saved) {
+                    q(
+                        'INSERT INTO photos (filename, thumb_file, storage_dir, caption, category, source, is_visible, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                        [$saved['filename'], $saved['thumb_file'], 'uploads/gallery', $caption ?: 'John Kildunne Plastering recent work', $category, 'upload', 60, $now]
+                    );
+                    $pid = (int)db()->lastInsertId();
+                    $row = q('SELECT * FROM photos WHERE id = ?', [$pid])->fetch();
+                    $row['url'] = photo_url($row, false);
+                    $row['thumb_url'] = photo_url($row, true);
+                    $added[] = $row;
+                }
+            }
+            if (empty($added)) json_out(['error' => 'Could not process uploaded images (use JPG, PNG, or WebP).'], 422);
+            json_out(['ok' => true, 'added' => $added], 201);
+        }
+
+        if ($route === 'admin/photos/delete-samples' && $method === 'POST') {
+            $samples = q("SELECT * FROM photos WHERE source = 'sample'")->fetchAll();
+            foreach ($samples as $p) {
+                delete_photo_files($p);
+                q('DELETE FROM photos WHERE id = ?', [$p['id']]);
+            }
+            json_out(['ok' => true, 'deleted' => count($samples)]);
+        }
+
+        if (preg_match('#^admin/photos/(\d+)$#', $route, $m)) {
+            $id = (int)$m[1];
+            if ($method === 'PUT' || $method === 'PATCH') {
+                $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+                if (!$p) json_out(['error' => 'Photo not found.'], 404);
+                $in = json_body();
+                q(
+                    'UPDATE photos SET caption = ?, category = ?, is_visible = ?, sort_order = ? WHERE id = ?',
+                    [
+                        (string)($in['caption'] ?? $p['caption']),
+                        (string)($in['category'] ?? $p['category']),
+                        isset($in['is_visible']) ? ($in['is_visible'] ? 1 : 0) : (int)$p['is_visible'],
+                        isset($in['sort_order']) ? (int)$in['sort_order'] : (int)$p['sort_order'],
+                        $id,
+                    ]
+                );
+                $row = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+                $row['url'] = photo_url($row, false);
+                $row['thumb_url'] = photo_url($row, true);
+                json_out(['ok' => true, 'photo' => $row]);
+            }
+            if ($method === 'DELETE') {
+                $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+                if (!$p) json_out(['error' => 'Photo not found.'], 404);
+                delete_photo_files($p);
+                q('DELETE FROM photos WHERE id = ?', [$id]);
+                json_out(['ok' => true, 'deleted_id' => $id]);
+            }
+        }
+
+        // Reviews Manager
+        if ($route === 'admin/reviews' && $method === 'GET') {
+            json_out([
+                'reviews' => q('SELECT * FROM reviews ORDER BY sort_order DESC, id DESC')->fetchAll(),
+                'google_rating' => get_setting('google_rating', '5.0'),
+                'google_review_count' => (int)get_setting('google_review_count', '0'),
+                'google_business_url' => get_setting('google_business_url', 'https://share.google/jldKAGl9YMtVJDNqP'),
+                'google_last_sync' => get_setting('google_last_sync', ''),
+            ]);
+        }
+
+        if ($route === 'admin/reviews' && $method === 'POST') {
+            $in = json_body();
+            $author = trim((string)($in['author_name'] ?? ''));
+            $text = trim((string)($in['review_text'] ?? ''));
+            $rating = max(1, min(5, (int)($in['rating'] ?? 5)));
+            if ($author === '' || $text === '') json_out(['error' => 'Reviewer name and review text are required.'], 422);
+            q(
+                'INSERT INTO reviews (author_name, rating, review_text, relative_date, owner_reply, source, is_visible, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                [$author, $rating, $text, trim((string)($in['relative_date'] ?? 'Google Review')), trim((string)($in['owner_reply'] ?? '')), trim((string)($in['source'] ?? 'google')), 80, date('c')]
+            );
+            json_out(['ok' => true, 'review' => q('SELECT * FROM reviews WHERE id = ?', [(int)db()->lastInsertId()])->fetch()], 201);
+        }
+
+        if (preg_match('#^admin/reviews/(\d+)$#', $route, $m)) {
+            $id = (int)$m[1];
+            if ($method === 'PUT' || $method === 'PATCH') {
+                $r = q('SELECT * FROM reviews WHERE id = ?', [$id])->fetch();
+                if (!$r) json_out(['error' => 'Review not found.'], 404);
+                $in = json_body();
+                q(
+                    'UPDATE reviews SET author_name=?, rating=?, review_text=?, relative_date=?, owner_reply=?, is_visible=? WHERE id=?',
+                    [
+                        (string)($in['author_name'] ?? $r['author_name']),
+                        max(1, min(5, (int)($in['rating'] ?? $r['rating']))),
+                        (string)($in['review_text'] ?? $r['review_text']),
+                        (string)($in['relative_date'] ?? $r['relative_date']),
+                        (string)($in['owner_reply'] ?? $r['owner_reply']),
+                        isset($in['is_visible']) ? ($in['is_visible'] ? 1 : 0) : (int)$r['is_visible'],
+                        $id,
+                    ]
+                );
+                json_out(['ok' => true, 'review' => q('SELECT * FROM reviews WHERE id = ?', [$id])->fetch()]);
+            }
+            if ($method === 'DELETE') {
+                q('DELETE FROM reviews WHERE id = ?', [$id]);
+                json_out(['ok' => true]);
+            }
+        }
+
+        // Google Places API Sync
+        if ($route === 'admin/google-sync' && $method === 'POST') {
+            $in = json_body();
+            $apiKey = trim((string)($in['api_key'] ?? get_setting('google_api_key')));
+            $placeId = trim((string)($in['place_id'] ?? get_setting('google_place_id')));
+            if ($apiKey !== '') set_setting('google_api_key', $apiKey);
+            if ($placeId !== '') set_setting('google_place_id', $placeId);
+            $res = google_sync_place($apiKey, $placeId);
+            json_out(['ok' => true, 'result' => $res]);
+        }
+
+        // Price List & Settings
+        if ($route === 'admin/settings' && $method === 'GET') {
+            $s = all_settings();
+            $hasSmtpPass = trim($s['smtp_pass'] ?? '') !== '';
+            $hasGoogleKey = trim($s['google_api_key'] ?? '') !== '';
+            $s['smtp_pass'] = '';
+            $s['google_api_key'] = '';
+            $logPath = dirname((string)cfg('db_path', APP_ROOT . '/data/plastering.sqlite')) . '/mail.log';
+            $mailLog = is_file($logPath) ? implode('', array_slice(file($logPath) ?: [], -25)) : '';
+            json_out([
+                'settings' => $s,
+                'has_smtp_pass' => $hasSmtpPass,
+                'has_google_key' => $hasGoogleKey,
+                'mail_log' => $mailLog,
+                'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll(),
+            ]);
+        }
+
+        if ($route === 'admin/settings' && $method === 'POST') {
+            $in = json_body();
+            $allowed = [
+                'business_name', 'tagline', 'owner_name', 'phone', 'phone_e164', 'email',
+                'street_address', 'locality', 'town', 'county', 'postcode', 'years_experience',
+                'areas_served', 'opening_hours', 'google_business_url', 'google_place_id',
+                'google_rating', 'google_review_count', 'gsc_verification', 'ga_measurement_id',
+                'vat_registered', 'vat_number', 'vat_rate', 'bank_name', 'account_name',
+                'sort_code', 'account_number', 'payment_terms_days', 'quote_valid_days',
+                'quote_terms', 'invoice_notes', 'smtp_host', 'smtp_port', 'smtp_secure',
+                'smtp_user', 'smtp_from_name',
+            ];
+            foreach ($allowed as $key) {
+                if (array_key_exists($key, $in)) {
+                    set_setting($key, trim((string)$in[$key]));
+                }
+            }
+            // Write-only secrets: only update when non-empty
+            if (!empty($in['smtp_pass'])) {
+                set_setting('smtp_pass', (string)$in['smtp_pass']);
+            }
+            if (!empty($in['google_api_key'])) {
+                set_setting('google_api_key', trim((string)$in['google_api_key']));
+            }
+            json_out(['ok' => true]);
+        }
+
+        if ($route === 'admin/price-list' && $method === 'POST') {
+            $in = json_body();
+            $items = $in['items'] ?? [];
+            if (!is_array($items)) json_out(['error' => 'Invalid price list format.'], 422);
+            db()->exec('DELETE FROM price_list');
+            $stmt = db()->prepare('INSERT INTO price_list (description, unit, rate, sort_order) VALUES (?, ?, ?, ?)');
+            foreach ($items as $i => $it) {
+                $desc = trim((string)($it['description'] ?? ''));
+                if ($desc === '') continue;
+                $stmt->execute([$desc, trim((string)($it['unit'] ?? 'm²')), max(0, (float)($it['rate'] ?? 0)), $i + 1]);
+            }
+            json_out(['ok' => true, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()]);
+        }
+
+        if ($route === 'admin/test-email' && $method === 'POST') {
+            $to = get_setting('email', 'Johnkildunne@gmail.com');
+            $res = send_mail(
+                $to,
+                'Test Email — John Kildunne Plastering Website',
+                "Your website email settings are working properly! New quote requests and customer invoices will now send smoothly.",
+                email_shell('Email Is Working', '<p>Great news — your website email connection is working properly.</p><p>Quote booking notifications, written quotes, and customer invoices will now send smoothly.</p>', 'Open Admin Portal', base_url() . '/admin/')
+            );
+            json_out($res);
+        }
+
+        if ($route === 'admin/backup' && $method === 'GET') {
+            $data = [
+                'exported_at' => date('c'),
+                'settings' => array_diff_key(all_settings(), array_flip(['smtp_pass', 'google_api_key'])),
+                'bookings' => q('SELECT * FROM bookings')->fetchAll(),
+                'quotes' => array_map('hydrate_quote', q('SELECT * FROM quotes')->fetchAll()),
+                'invoices' => array_map('hydrate_invoice', q('SELECT * FROM invoices')->fetchAll()),
+                'reviews' => q('SELECT * FROM reviews')->fetchAll(),
+                'photos' => q('SELECT * FROM photos')->fetchAll(),
+                'price_list' => q('SELECT * FROM price_list')->fetchAll(),
+            ];
+            header('Content-Type: application/json; charset=utf-8');
+            header('Content-Disposition: attachment; filename="john-kildunne-backup-' . date('Y-m-d') . '.json"');
+            echo json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        if ($route === 'admin/change-password' && $method === 'POST') {
+            $in = json_body();
+            $cur = (string)($in['current_password'] ?? '');
+            $new = (string)($in['new_password'] ?? '');
+            $row = q('SELECT password_hash FROM admins WHERE id = ?', [$admin['id']])->fetch();
+            if (!$row || !password_verify($cur, (string)$row['password_hash'])) {
+                json_out(['error' => 'Current password is incorrect.'], 422);
+            }
+            if (strlen($new) < 8) json_out(['error' => 'New password must be at least 8 characters.'], 422);
+            q('UPDATE admins SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $admin['id']]);
+            json_out(['ok' => true]);
+        }
+    }
+
+    json_out(['error' => 'Endpoint not found.'], 404);
+} catch (Throwable $e) {
+    json_out(['error' => $e->getMessage()], 500);
+}

@@ -1,0 +1,82 @@
+# Putting John Kildunne Plastering Live (`johnkildunneplastering.co.uk`)
+
+This site runs **side-by-side** with `craic.online` on your existing Hostinger Ubuntu 24.04 VPS (**`72.61.206.212`**, `srv2267485.hstgr.cloud`) — no extra hosting needed, and it will **not** touch `craic.online`.
+
+---
+
+## 1. Point `johnkildunneplastering.co.uk` on Namecheap
+1. Log into **Namecheap** → **Domain List** → **Manage** next to `johnkildunneplastering.co.uk` → **Advanced DNS**.
+2. Add these two **A Records** (delete any default parking A/CNAME/URL Redirect records for `@` and `www`):
+
+| Type | Host | Value | TTL |
+|---|---|---|---|
+| A Record | `@` | `72.61.206.212` | Automatic |
+| A Record | `www` | `72.61.206.212` | Automatic |
+
+DNS usually updates in 5–30 minutes.
+
+---
+
+## 2. Install on your Hostinger VPS (`72.61.206.212`)
+1. Open Hostinger hPanel → **VPS** → `srv2267485.hstgr.cloud` → **Web console** (or SSH as `root@72.61.206.212`).
+2. Copy and paste this single command:
+
+```bash
+git clone https://github.com/liamkildunne-lang/john-kildunne-plastering.git /var/www/johnkildunneplastering.co.uk && bash /var/www/johnkildunneplastering.co.uk/deploy/setup.sh
+```
+
+What this does automatically:
+- Sets up permissions for the SQLite database (`data/plastering.sqlite`) and photo uploads.
+- Adds the Nginx site config for `johnkildunneplastering.co.uk` (without modifying `craic.online`).
+- Fetches a free Let's Encrypt **HTTPS** certificate (or retries automatically every 5 minutes once Namecheap DNS arrives).
+- Installs a 5-minute **auto-update cron** so pushing to GitHub updates the live site automatically.
+
+---
+
+## 3. First-Time Admin Setup (for John)
+1. Visit **`https://johnkildunneplastering.co.uk/admin/`** on your phone or laptop.
+2. Create the admin password for `Johnkildunne@gmail.com`.
+3. Add **John's Bank Details** (Account Name, Sort Code, Account Number) in **Settings & SEO** so they automatically appear on emailed invoices and printable A4 PDFs.
+4. Tip: On John's phone, open `/admin/` in Chrome/Safari and tap **Add to Home Screen** — it behaves like an app!
+
+---
+
+## 4. Connect `Johnkildunne@gmail.com` for Sending Quotes & Invoices
+Without this, booking notifications, quotes, and invoices are safely logged to `data/mail.log` so nothing is lost.
+
+To send live emails straight from `Johnkildunne@gmail.com`:
+1. Make sure **2-Step Verification** is turned on in John's Google Account security settings.
+2. Go to **Google Account → Security → App passwords** and generate a 16-character password named `Plastering Website`.
+3. Either paste it directly inside **`/admin/` → Settings & SEO → Email Sending** (with host `smtp.gmail.com`, port `465`, SSL, username `Johnkildunne@gmail.com`) and click **Send Test Email** — **OR** run this in the Hostinger terminal:
+   ```bash
+   bash /var/www/johnkildunneplastering.co.uk/deploy/set-mail.sh
+   ```
+
+---
+
+## 5. Pull Google Business Reviews & Photos (and Delete Unwanted Photos)
+Google blocks automated scraping, so the admin portal includes an official **Google Places API** sync:
+1. Go to [Google Cloud Console](https://console.cloud.google.com/), enable **Places API (New)** on a free-tier project, and create an API key.
+2. In **`/admin/` → Gallery Photos** (or **Google Reviews**), click **Sync from Google Business**, paste the API key, and leave Place ID blank (it automatically locates *John Kildunne Plastering, Thelwall*).
+3. All pulled photos download directly onto your server so you can **edit captions, hide, or permanently Delete** any photos you don't think are good enough!
+4. You can also delete the 4 starter showcase photos in one click (**Delete 4 Starter Sample(s)**) and upload photos directly from John's phone camera roll.
+
+---
+
+## 6. Google Search Console & Local SEO Checklist
+The site already includes `HomeAndConstructionBusiness` + `FAQPage` JSON-LD schema, Thelwall/Warrington geo meta tags, OpenGraph card (`og-card.jpg`), `robots.txt`, and dynamic `sitemap.xml`.
+
+After the site is live on HTTPS:
+1. Open [Google Search Console](https://search.google.com/search-console) → Add property `https://johnkildunneplastering.co.uk`.
+2. Choose **HTML tag** verification, copy just the `content="..."` value, and paste it into **`/admin/` → Settings & SEO → Google Search Console Verification Code**.
+3. Submit sitemap: `https://johnkildunneplastering.co.uk/sitemap.xml`.
+4. Add `https://johnkildunneplastering.co.uk` as the **Website** URL inside John's Google Business Profile (`https://share.google/jldKAGl9YMtVJDNqP`).
+
+---
+
+## Backups & Forgotten Password
+- **Download backup anytime:** `/admin/` → Settings & SEO → **Download JSON Backup**.
+- **Reset admin password via SSH:**
+  ```bash
+  sudo -u www-data php /var/www/johnkildunneplastering.co.uk/deploy/reset-password.php "NewStrongPassword"
+  ```
