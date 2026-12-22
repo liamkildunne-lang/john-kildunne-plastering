@@ -13,6 +13,8 @@ const state = {
   selectedDate: new Date().toISOString().slice(0, 10),
   calendarData: null,
   dashboard: null,
+  customers: [],
+  customerSearch: '',
   bookings: [],
   quotes: [],
   invoices: [],
@@ -20,6 +22,48 @@ const state = {
   reviewsData: null,
   settingsData: null,
 };
+
+const isAndroidApp = () => typeof window.JKPAndroid !== 'undefined';
+
+function pickPhoneContact(onPicked) {
+  if (isAndroidApp() && typeof window.JKPAndroid.pickPhoneContact === 'function') {
+    window.__onAndroidContactPicked = data => {
+      if (data && data.error) {
+        toast(data.error);
+        return;
+      }
+      if (data && (data.name || data.phone || data.email)) {
+        onPicked({
+          name: data.name || '',
+          phone: data.phone || '',
+          email: data.email || '',
+          address: data.address || '',
+          postcode: data.postcode || '',
+        });
+      }
+    };
+    window.JKPAndroid.pickPhoneContact();
+    return;
+  }
+  if (navigator.contacts && typeof navigator.contacts.select === 'function') {
+    navigator.contacts.select(['name', 'tel', 'email', 'address'], { multiple: false })
+      .then(list => {
+        const c = list && list[0];
+        if (!c) return;
+        const addrObj = (c.address && c.address[0]) || null;
+        onPicked({
+          name: (c.name && c.name[0]) || '',
+          phone: (c.tel && c.tel[0]) || '',
+          email: (c.email && c.email[0]) || '',
+          address: addrObj ? [addrObj.addressLine?.join(', '), addrObj.city].filter(Boolean).join(', ') : '',
+          postcode: addrObj ? (addrObj.postalCode || '') : '',
+        });
+      })
+      .catch(() => toast('Contact picker cancelled.'));
+    return;
+  }
+  toast('Phone contact import works inside John\'s Android App (download in Settings).');
+}
 
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
@@ -44,6 +88,10 @@ const statusLabel = k => ({
 }[k] || k);
 
 function triggerDownload(url, filename = '') {
+  if (isAndroidApp() && typeof window.JKPAndroid.downloadPdf === 'function' && url.includes('/api/pdf')) {
+    window.JKPAndroid.downloadPdf(url, filename || 'Document.pdf');
+    return;
+  }
   const a = document.createElement('a');
   a.href = url;
   a.download = filename || '';
@@ -52,31 +100,41 @@ function triggerDownload(url, filename = '') {
   a.remove();
 }
 
-async function shareQuoteWhatsApp(q) {
-  const msg = `Hi ${q.customer_name}, please find your plastering quote ${q.quote_number} (${money(q.total)}) from John Kildunne Plastering.\n\nView & accept online: ${q.view_url}`;
-  const pdfUrl = q.pdf_url;
-  const pdfFileName = `Quote-${q.quote_number}.pdf`;
-  // On mobile phones supporting file sharing, share the actual PDF directly to WhatsApp
+async function shareDocPdf(doc, type = 'quote') {
+  const isQuote = type === 'quote';
+  const num = isQuote ? doc.quote_number : doc.invoice_number;
+  const pdfFileName = `${isQuote ? 'Quote' : 'Invoice'}-${num}.pdf`;
+  const amt = isQuote ? money(doc.total) : money(doc.balance ?? doc.total);
+  const msg = isQuote
+    ? `Hi ${doc.customer_name}, please find your plastering quote ${num} (${amt}) from John Kildunne Plastering.\n\nView & accept online: ${doc.view_url}`
+    : `Hi ${doc.customer_name}, please find your invoice ${num} (${amt} due) from John Kildunne Plastering.\n\nView online: ${doc.view_url}`;
+  const pdfUrl = doc.pdf_url;
+
+  if (isAndroidApp() && typeof window.JKPAndroid.sharePdf === 'function' && pdfUrl) {
+    toast('Preparing PDF to share…');
+    window.JKPAndroid.sharePdf(pdfUrl, pdfFileName, msg, doc.customer_phone || '');
+    return;
+  }
   if (navigator.canShare && pdfUrl) {
     try {
       const resp = await fetch(pdfUrl, { credentials: 'same-origin' });
       const blob = await resp.blob();
       const file = new File([blob], pdfFileName, { type: 'application/pdf' });
       if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ title: `Quote ${q.quote_number}`, text: msg, files: [file] });
+        await navigator.share({ title: `${isQuote ? 'Quote' : 'Invoice'} ${num}`, text: msg, files: [file] });
         return;
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
     }
   }
-  // Desktop / fallback: download the PDF and open WhatsApp chat ready to attach
   if (pdfUrl) triggerDownload(pdfUrl, pdfFileName);
   toast('PDF downloaded — attach it straight into the WhatsApp chat!');
-  if (q.customer_phone) {
-    window.open(waLink(q.customer_phone, msg), '_blank', 'noopener');
+  if (doc.customer_phone) {
+    window.open(waLink(doc.customer_phone, msg), '_blank', 'noopener');
   }
 }
+const shareQuoteWhatsApp = q => shareDocPdf(q, 'quote');
 
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -130,7 +188,7 @@ function closeModal() { modalRoot.innerHTML = ''; }
 
 async function boot() {
   const hash = location.hash.replace('#', '');
-  if (['dashboard', 'calendar', 'bookings', 'quotes', 'invoices', 'gallery', 'reviews', 'settings'].includes(hash)) {
+  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'gallery', 'reviews', 'settings'].includes(hash)) {
     state.tab = hash;
   }
   try {
@@ -177,7 +235,7 @@ function renderAuth() {
     : '';
 
   const googleBtn = state.googleOAuthEnabled
-    ? `<a href="/api/auth/google" class="btn-google">${GOOGLE_G_SVG}<span>Sign in with Google</span></a>
+    ? `<a href="/api/auth/google" id="google-signin-btn" class="btn-google">${GOOGLE_G_SVG}<span>Sign in with Google</span></a>
        <div class="auth-divider">${isSetup ? 'or create a password' : 'or sign in with password'}</div>`
     : '';
 
@@ -198,7 +256,7 @@ function renderAuth() {
         ${errBanner}
         ${googleBtn}
         ${isSetup
-          ? `<p style="font-size:0.9rem;color:#354139;margin-top:0">Set a password for John's admin dashboard to manage quote bookings, calendar, invoices, Google reviews, and gallery photos.</p>`
+          ? `<p style="font-size:0.9rem;color:#354139;margin-top:0">Set a password for John's admin dashboard to manage quote bookings, calendar, customers, invoices, Google reviews, and gallery photos.</p>`
           : ''}
         <form id="auth-form">
           ${isSetup ? `<div class="field"><label>Name</label><input type="text" name="name" value="John Kildunne" required></div>` : ''}
@@ -211,6 +269,13 @@ function renderAuth() {
         <p style="text-align:center;margin:16px 0 0;font-size:0.84rem"><a href="/">&larr; Back to website</a></p>
       </div>
     </div>`;
+
+  document.getElementById('google-signin-btn')?.addEventListener('click', e => {
+    if (isAndroidApp() && typeof window.JKPAndroid.startGoogleSignIn === 'function') {
+      e.preventDefault();
+      window.JKPAndroid.startGoogleSignIn();
+    }
+  });
 
   document.getElementById('auth-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -238,6 +303,7 @@ const NAV = [
   ['dashboard', 'Dashboard'],
   ['calendar', 'Calendar'],
   ['bookings', 'Bookings & Visits'],
+  ['customers', 'Customers'],
   ['quotes', 'Quotes'],
   ['invoices', 'Invoices'],
   ['gallery', 'Gallery Photos'],
@@ -301,6 +367,7 @@ async function switchTab(tab) {
     if (tab === 'dashboard') await renderDashboard(main);
     else if (tab === 'calendar') await renderCalendar(main);
     else if (tab === 'bookings') await renderBookings(main);
+    else if (tab === 'customers') await renderCustomers(main);
     else if (tab === 'quotes') await renderQuotes(main);
     else if (tab === 'invoices') await renderInvoices(main);
     else if (tab === 'gallery') await renderGallery(main);
@@ -561,9 +628,31 @@ function renderDayAgenda() {
 
 /* ---------- 2. Bookings & Visits ---------- */
 
+function renderPhotoStrip(list, label, bookingId, phase) {
+  const thumbs = (list || []).map(p => `
+    <div class="jphoto-tile">
+      <a href="${esc(p.url)}" target="_blank"><img src="${esc(p.thumb_url || p.url)}" alt="${esc(label)} photo"></a>
+      ${!p.legacy && p.id ? `
+        <div class="jphoto-actions">
+          ${phase === 'after' ? `<button type="button" class="mini-btn" title="Add to website gallery" data-jp-pub="${p.id}">&#9733;</button>` : ''}
+          <button type="button" class="mini-btn del" title="Delete photo" data-jp-del="${p.id}">&times;</button>
+        </div>` : ''}
+    </div>`).join('');
+  return `
+    <div class="jphoto-group">
+      <div class="jphoto-head">
+        <span>${label} (${(list || []).length})</span>
+        <button type="button" class="btn btn-outline btn-sm" data-action="add-jphoto" data-id="${bookingId}" data-phase="${phase}" style="padding:3px 8px;font-size:0.74rem">+ ${label}</button>
+      </div>
+      ${thumbs ? `<div class="jphoto-row">${thumbs}</div>` : ''}
+    </div>`;
+}
+
 function bookingCardHtml(b) {
-  const photos = (b.photos || []).map(p => `<a href="${esc(p)}" target="_blank"><img src="${esc(p)}" alt="Customer job photo"></a>`).join('');
+  const before = b.before_photos || (b.photos || []).map(u => ({ id: 0, url: u, thumb_url: u, legacy: true }));
+  const after = b.after_photos || [];
   const mapUrl = b.postcode ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address + ' ' + b.postcode)}` : '';
+  const canClose = !['completed', 'paid', 'archived'].includes(b.status);
   return `
     <div class="job-card" data-booking-id="${b.id}">
       <div class="job-top">
@@ -572,27 +661,273 @@ function bookingCardHtml(b) {
           <span style="color:var(--ink-500);font-size:0.86rem"> &bull; ${esc(b.ref)}</span>
           <div style="font-size:0.88rem;color:var(--green-900);font-weight:600;margin-top:2px">${esc(b.service_type)}${b.room_scope ? ' — ' + esc(b.room_scope) : ''}</div>
         </div>
-        <span class="pill pill-${esc(b.status)}">${esc(statusLabel(b.status))}</span>
+        <div style="text-align:right">
+          <span class="pill pill-${esc(b.status)}">${esc(statusLabel(b.status))}</span>
+          ${b.quoted_amount > 0 ? `<div style="font-size:0.84rem;font-weight:800;color:var(--green-950);margin-top:4px">${money(b.quoted_amount)}</div>` : ''}
+        </div>
       </div>
       <div class="job-meta">
         ${b.phone ? `<span>&#9742; <a href="tel:${esc(cleanTel(b.phone))}"><strong>${esc(b.phone)}</strong></a></span>` : ''}
         ${b.email ? `<span>&#9993; ${esc(b.email)}</span>` : ''}
         ${b.postcode || b.address ? `<span>&#128205; ${esc((b.address + ' ' + b.postcode).trim())}</span>` : ''}
-        <span>&#128197; ${b.confirmed_visit ? `<strong>Visit: ${esc(b.confirmed_visit)}</strong>` : `Preferred: ${esc(b.preferred_date || 'Flexible')} (${esc(b.preferred_slot)})`}</span>
+        <span>&#128197; ${b.work_date ? `<strong>Work: ${esc(b.work_date)}${b.work_end_date && b.work_end_date !== b.work_date ? '–' + esc(b.work_end_date) : ''}</strong>` : (b.confirmed_visit ? `<strong>Visit: ${esc(b.confirmed_visit)}</strong>` : `Preferred: ${esc(b.preferred_date || 'Flexible')} (${esc(b.preferred_slot)})`)}</span>
       </div>
       ${b.description ? `<p style="margin:0;font-size:0.9rem;color:var(--ink-700)">${esc(b.description)}</p>` : ''}
-      ${b.admin_notes ? `<p style="margin:0;font-size:0.85rem;background:var(--gold-100);padding:7px 10px;border-radius:5px"><strong>John's note:</strong> ${esc(b.admin_notes)}</p>` : ''}
-      ${photos ? `<div class="job-thumbs">${photos}</div>` : ''}
+      ${b.admin_notes ? `<p style="margin:0;font-size:0.85rem;background:var(--gold-100);padding:7px 10px;border-radius:5px;white-space:pre-line"><strong>John's note:</strong> ${esc(b.admin_notes)}</p>` : ''}
+      <div class="jphotos-wrap">
+        ${renderPhotoStrip(before, 'Before', b.id, 'before')}
+        ${renderPhotoStrip(after, 'After', b.id, 'after')}
+      </div>
       <div class="job-actions">
         ${b.phone ? `<a class="btn btn-outline btn-sm" href="tel:${esc(cleanTel(b.phone))}">Call</a>` : ''}
         ${b.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(b.whatsapp_url || waLink(b.phone, 'Hi ' + b.customer_name))}">WhatsApp</a>` : ''}
         ${mapUrl ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(mapUrl)}">Directions</a>` : ''}
-        <button class="btn btn-outline btn-sm" data-action="edit-booking" data-id="${b.id}">Update / Visit Date</button>
+        <button class="btn btn-outline btn-sm" data-action="edit-booking" data-id="${b.id}">Update / Date</button>
         <button class="btn btn-green btn-sm" data-action="quote-booking" data-id="${b.id}">Write Quote</button>
         <button class="btn btn-primary btn-sm" data-action="invoice-booking" data-id="${b.id}">Create Invoice</button>
+        ${canClose ? `<button class="btn btn-green btn-sm" data-action="close-booking" data-id="${b.id}">Close Off Job</button>` : ''}
         <button class="btn btn-danger btn-sm" data-action="delete-booking" data-id="${b.id}">Delete</button>
       </div>
     </div>`;
+}
+
+async function ensureCustomersLoaded() {
+  try {
+    const d = await api('admin/customers');
+    state.customers = d.customers || [];
+  } catch (_) {}
+  return state.customers;
+}
+
+/* ---------- 2b. Customers Contacts Directory ---------- */
+
+async function renderCustomers(main) {
+  const data = await api('admin/customers');
+  state.customers = data.customers || [];
+
+  const drawList = () => {
+    const term = (state.customerSearch || '').trim().toLowerCase();
+    const list = state.customers.filter(c => {
+      if (!term) return true;
+      return [c.name, c.phone, c.email, c.address, c.postcode, c.notes].some(v => String(v || '').toLowerCase().includes(term));
+    });
+    const wrap = document.getElementById('customers-list');
+    if (!wrap) return;
+    wrap.innerHTML = list.length ? list.map(c => {
+      const addrFull = [c.address, c.postcode].filter(Boolean).join(', ');
+      const mapUrl = addrFull ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addrFull)}` : '';
+      return `
+        <div class="job-card">
+          <div class="job-top">
+            <div>
+              <strong style="font-size:1.05rem">${esc(c.name)}</strong>
+              <div class="cust-badges">
+                <span class="pill pill-draft">${c.bookings_count || 0} job(s)</span>
+                ${c.total_invoiced > 0 ? `<span class="pill pill-paid">${money(c.total_invoiced)} invoiced</span>` : ''}
+                ${c.total_owed > 0.004 ? `<span class="pill pill-new">${money(c.total_owed)} owed</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="job-meta">
+            ${c.phone ? `<span>&#9742; <a href="tel:${esc(cleanTel(c.phone))}"><strong>${esc(c.phone)}</strong></a></span>` : ''}
+            ${c.email ? `<span>&#9993; ${esc(c.email)}</span>` : ''}
+            ${addrFull ? `<span>&#128205; ${esc(addrFull)}</span>` : ''}
+          </div>
+          ${c.notes ? `<p style="margin:0;font-size:0.86rem;color:var(--ink-700)">${esc(c.notes)}</p>` : ''}
+          <div class="job-actions">
+            ${c.phone ? `<a class="btn btn-outline btn-sm" href="tel:${esc(cleanTel(c.phone))}">Call</a>` : ''}
+            ${c.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(c.whatsapp_url || waLink(c.phone, 'Hi ' + c.name))}">WhatsApp</a>` : ''}
+            ${mapUrl ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(mapUrl)}">Directions</a>` : ''}
+            <button class="btn btn-outline btn-sm" data-cbook="${c.id}">+ Booking</button>
+            <button class="btn btn-green btn-sm" data-cquote="${c.id}">+ Quote</button>
+            <button class="btn btn-primary btn-sm" data-cinv="${c.id}">+ Invoice</button>
+            <button class="btn btn-outline btn-sm" data-cedit="${c.id}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-cdel="${c.id}">Delete</button>
+          </div>
+        </div>`;
+    }).join('') : '<div class="panel empty-state">No customers match. Tap <strong>+ Add from Phone Contacts</strong> or <strong>+ New Customer</strong> above!</div>';
+
+    const byId = id => state.customers.find(x => x.id === Number(id));
+    wrap.querySelectorAll('[data-cedit]').forEach(b => b.onclick = () => openCustomerModal(byId(b.dataset.cedit), () => renderCustomers(main)));
+    wrap.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Remove this customer from your contacts list? (Bookings, quotes & invoices are kept.)')) return;
+      await api('admin/customers/' + b.dataset.cdel, { method: 'DELETE' });
+      toast('Customer removed');
+      renderCustomers(main);
+    });
+    wrap.querySelectorAll('[data-cbook]').forEach(b => b.onclick = () => {
+      const c = byId(b.dataset.cbook);
+      openManualBookingModal('', c);
+    });
+    wrap.querySelectorAll('[data-cquote]').forEach(b => b.onclick = () => {
+      const c = byId(b.dataset.cquote);
+      openDocModal('quote', null, { customer_name: c.name, email: c.email, phone: c.phone, address: c.address, postcode: c.postcode, service_type: '' });
+    });
+    wrap.querySelectorAll('[data-cinv]').forEach(b => b.onclick = () => {
+      const c = byId(b.dataset.cinv);
+      openDocModal('invoice', null, { customer_name: c.name, email: c.email, phone: c.phone, address: c.address, postcode: c.postcode, service_type: '' });
+    });
+  };
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div><h1>Customers</h1><p>Keep all customer details in one place, pull contacts straight from your phone, and create jobs or invoices in one tap.</p></div>
+      <div class="head-actions">
+        <button class="btn btn-primary" id="cust-phone-btn">+ Add from Phone Contacts</button>
+        <button class="btn btn-green" id="cust-new-btn">+ New Customer</button>
+      </div>
+    </div>
+    <div class="panel" style="padding:12px 16px;margin-bottom:16px">
+      <input type="search" id="cust-search" placeholder="Search name, phone, email, or postcode…" value="${esc(state.customerSearch)}" style="width:100%;padding:10px 12px;border:1.5px solid var(--plaster-300);border-radius:6px;font-size:0.95rem">
+    </div>
+    <div class="job-list" id="customers-list"></div>`;
+
+  document.getElementById('cust-search').addEventListener('input', e => {
+    state.customerSearch = e.target.value;
+    drawList();
+  });
+  document.getElementById('cust-new-btn').onclick = () => openCustomerModal(null, () => renderCustomers(main));
+  document.getElementById('cust-phone-btn').onclick = () => pickPhoneContact(picked => openCustomerModal(picked, () => renderCustomers(main)));
+  drawList();
+}
+
+function openCustomerModal(existing = null, onSaved = () => {}) {
+  const isEdit = !!(existing && existing.id);
+  openModal(
+    isEdit ? `Edit Customer — ${existing.name}` : 'Add Customer',
+    `
+      <div style="margin-bottom:12px">
+        <button type="button" class="btn btn-outline btn-sm" id="cm-pick-phone">&#128241; Fill from Phone Contacts</button>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>Customer Name *</label><input id="cm-name" value="${esc(existing?.name || '')}" required></div>
+        <div class="field"><label>Phone Number</label><input id="cm-phone" type="tel" value="${esc(existing?.phone || '')}"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>Email Address</label><input id="cm-email" type="email" value="${esc(existing?.email || '')}"></div>
+        <div class="field"><label>Postcode</label><input id="cm-post" value="${esc(existing?.postcode || '')}"></div>
+      </div>
+      <div class="field"><label>Address</label><input id="cm-addr" value="${esc(existing?.address || '')}"></div>
+      <div class="field"><label>Notes</label><textarea id="cm-notes" rows="2" placeholder="Gate code, dog, preferred days…">${esc(existing?.notes || '')}</textarea></div>`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="cm-save">Save Customer</button>`,
+    true
+  );
+  document.getElementById('cm-pick-phone').onclick = () => pickPhoneContact(c => {
+    if (c.name) document.getElementById('cm-name').value = c.name;
+    if (c.phone) document.getElementById('cm-phone').value = c.phone;
+    if (c.email) document.getElementById('cm-email').value = c.email;
+    if (c.address) document.getElementById('cm-addr').value = c.address;
+    if (c.postcode) document.getElementById('cm-post').value = c.postcode;
+    toast('Loaded from phone contacts!');
+  });
+  document.getElementById('cm-save').onclick = async () => {
+    try {
+      await api('admin/customers', {
+        method: 'POST',
+        body: {
+          id: isEdit ? existing.id : 0,
+          name: document.getElementById('cm-name').value,
+          phone: document.getElementById('cm-phone').value,
+          email: document.getElementById('cm-email').value,
+          postcode: document.getElementById('cm-post').value,
+          address: document.getElementById('cm-addr').value,
+          notes: document.getElementById('cm-notes').value,
+        },
+      });
+      closeModal();
+      toast(isEdit ? 'Customer updated!' : 'Customer saved!');
+      onSaved();
+    } catch (e) { toast(e.message); }
+  };
+}
+
+function openAddJobPhotosModal(bookingId, quoteId, phase, onDone) {
+  const isAfter = phase === 'after';
+  openModal(
+    `Add ${isAfter ? 'After / Completed' : 'Before / Quote'} Photos`,
+    `<form id="jp-form">
+      <div class="field"><label>Take Photo or Choose from Phone</label><input type="file" name="photos[]" accept="image/*" multiple required></div>
+      <div class="field"><label>Caption (optional)</label><input type="text" name="caption" placeholder="${isAfter ? 'e.g. Finished glass-smooth lounge skim' : 'e.g. Old cracked Artex ceiling before work'}"></div>
+      ${isAfter ? `<label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;font-weight:600;cursor:pointer"><input type="checkbox" name="publish_to_gallery" value="1" checked> Also show these finished photos in the website Work Gallery</label>` : ''}
+    </form>`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="jp-upload-btn">Upload Photos</button>`,
+    true
+  );
+  document.getElementById('jp-upload-btn').onclick = async () => {
+    const btn = document.getElementById('jp-upload-btn');
+    const fd = new FormData(document.getElementById('jp-form'));
+    if (bookingId) fd.append('booking_id', String(bookingId));
+    if (quoteId) fd.append('quote_id', String(quoteId));
+    fd.append('phase', phase);
+    btn.disabled = true; btn.textContent = 'Uploading…';
+    try {
+      const res = await api('admin/job-photos', { method: 'POST', body: fd });
+      closeModal();
+      toast(`Uploaded ${res.added.length} ${phase} photo(s)!`);
+      onDone();
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false; btn.textContent = 'Upload Photos';
+    }
+  };
+}
+
+function openCloseJobModal(b, onDone) {
+  openModal(
+    `Close Off Job — ${b.customer_name}`,
+    `<p style="margin-top:0;font-size:0.9rem;color:var(--ink-700)">Snap or upload finished <strong>After</strong> photos, leave any notes, and close off the job or jump straight to the invoice.</p>
+     <div class="field"><label>After / Finished Job Photos (optional)</label><input type="file" id="cj-photos" accept="image/*" multiple></div>
+     <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;margin-bottom:12px;cursor:pointer">
+       <input type="checkbox" id="cj-publish" checked> Also publish finished photos to the website Work Gallery
+     </label>
+     <div class="field"><label>Completion Notes</label><textarea id="cj-notes" rows="2" placeholder="e.g. All rooms skimmed, left spotless, mist coat advice given."></textarea></div>
+     ${b.latest_invoice_id ? `<label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;cursor:pointer"><input type="checkbox" id="cj-pay-inv" checked> Also mark linked invoice (${esc(b.latest_invoice_number)}) paid in full</label>` : ''}`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
+     <button class="btn btn-green" id="cj-paid-btn">Close Off &amp; Mark Paid</button>
+     <button class="btn btn-primary" id="cj-inv-btn">Complete &amp; Open Invoice</button>`,
+    true
+  );
+
+  const finishJob = async (status, openInvoice) => {
+    const files = document.getElementById('cj-photos').files;
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('booking_id', String(b.id));
+      fd.append('phase', 'after');
+      fd.append('caption', `Completed: ${b.service_type}${b.postcode ? ' (' + b.postcode + ')' : ''}`);
+      if (document.getElementById('cj-publish').checked) fd.append('publish_to_gallery', '1');
+      for (const f of files) fd.append('photos[]', f);
+      try {
+        await api('admin/job-photos', { method: 'POST', body: fd });
+      } catch (e) { toast('Photo upload error: ' + e.message); }
+    }
+    try {
+      await api(`admin/bookings/${b.id}/close`, {
+        method: 'POST',
+        body: {
+          status,
+          completion_notes: document.getElementById('cj-notes').value,
+          mark_invoice_paid: !!document.getElementById('cj-pay-inv')?.checked,
+        },
+      });
+      closeModal();
+      toast(status === 'paid' ? 'Job closed & marked Paid!' : 'Job marked Completed!');
+      if (openInvoice) {
+        if (b.latest_quote_id && !b.latest_invoice_id) {
+          const res = await api(`admin/quotes/${b.latest_quote_id}/to-invoice`, { method: 'POST' });
+          await switchTab('invoices');
+          setTimeout(() => openDocModal('invoice', res.invoice), 150);
+          return;
+        }
+        openDocModal('invoice', null, b);
+      } else {
+        onDone();
+      }
+    } catch (e) { toast(e.message); }
+  };
+
+  document.getElementById('cj-paid-btn').onclick = () => finishJob('paid', false);
+  document.getElementById('cj-inv-btn').onclick = () => finishJob('completed', true);
 }
 
 async function renderBookings(main) {
@@ -601,10 +936,10 @@ async function renderBookings(main) {
   const allNew = state.bookingFilter === 'all' ? state.bookings.filter(x => x.status === 'new').length : (state.dashboard?.stats?.new_bookings || 0);
   if (state.bookingFilter === 'all') updateNewBadge(allNew);
 
-  const filters = ['all', 'new', 'visit_booked', 'quoted', 'booked', 'invoiced', 'paid', 'archived'];
+  const filters = ['all', 'new', 'visit_booked', 'quoted', 'booked', 'completed', 'invoiced', 'paid', 'archived'];
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Bookings &amp; Visits</h1><p>Manage incoming quote requests, confirm visits, and turn jobs into quotes or invoices.</p></div>
+      <div><h1>Bookings &amp; Visits</h1><p>Manage enquiries, before/after photos, close off jobs, and create quotes or invoices.</p></div>
       <div class="head-actions"><button class="btn btn-green" id="add-manual-btn">+ Add Manual Job</button></div>
     </div>
     <div class="filter-tabs">
@@ -688,6 +1023,29 @@ function bindBookingCardActions(container, onRefresh) {
       openDocModal('invoice', null, b);
     };
   });
+  container.querySelectorAll('[data-action="close-booking"]').forEach(btn => {
+    btn.onclick = () => {
+      const b = findBooking(Number(btn.dataset.id));
+      if (b) openCloseJobModal(b, onRefresh);
+    };
+  });
+  container.querySelectorAll('[data-action="add-jphoto"]').forEach(btn => {
+    btn.onclick = () => openAddJobPhotosModal(Number(btn.dataset.id), null, btn.dataset.phase || 'before', onRefresh);
+  });
+  container.querySelectorAll('[data-jp-del]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('Delete this photo from the job?')) return;
+      await api('admin/job-photos/' + btn.dataset.jpDel, { method: 'DELETE' });
+      toast('Photo deleted');
+      onRefresh();
+    };
+  });
+  container.querySelectorAll('[data-jp-pub]').forEach(btn => {
+    btn.onclick = async () => {
+      await api(`admin/job-photos/${btn.dataset.jpPub}/publish`, { method: 'POST' });
+      toast('Added to website Work Gallery!');
+    };
+  });
   container.querySelectorAll('[data-action="delete-booking"]').forEach(btn => {
     btn.onclick = async () => {
       if (!confirm('Delete this booking and its uploaded photos?')) return;
@@ -697,18 +1055,26 @@ function bindBookingCardActions(container, onRefresh) {
   });
 }
 
-function openManualBookingModal(prefillWorkDate = '') {
+async function openManualBookingModal(prefillWorkDate = '', prefillCustomer = null) {
+  await ensureCustomersLoaded();
   openModal(
     'Add Manual Job / Phone Enquiry',
-    `<div class="form-row">
-      <div class="field"><label>Customer Name *</label><input id="mb-name" required></div>
-      <div class="field"><label>Phone</label><input id="mb-phone" type="tel"></div>
+    `<div class="picker-bar">
+      <select id="mb-cust-pick" style="flex:1;min-width:0;padding:7px 8px;border:1px solid var(--plaster-300);border-radius:6px;font-size:0.86rem">
+        <option value="">Pick saved customer…</option>
+        ${state.customers.map(c => `<option value="${c.id}">${esc(c.name)}${c.postcode ? ' (' + esc(c.postcode) + ')' : ''}</option>`).join('')}
+      </select>
+      <button type="button" class="btn btn-outline btn-sm" id="mb-phone-pick">&#128241; Phone Contacts</button>
     </div>
     <div class="form-row">
-      <div class="field"><label>Email</label><input id="mb-email" type="email"></div>
-      <div class="field"><label>Postcode</label><input id="mb-post"></div>
+      <div class="field"><label>Customer Name *</label><input id="mb-name" value="${esc(prefillCustomer?.name || '')}" required></div>
+      <div class="field"><label>Phone</label><input id="mb-phone" type="tel" value="${esc(prefillCustomer?.phone || '')}"></div>
     </div>
-    <div class="field"><label>Address</label><input id="mb-addr"></div>
+    <div class="form-row">
+      <div class="field"><label>Email</label><input id="mb-email" type="email" value="${esc(prefillCustomer?.email || '')}"></div>
+      <div class="field"><label>Postcode</label><input id="mb-post" value="${esc(prefillCustomer?.postcode || '')}"></div>
+    </div>
+    <div class="field"><label>Address</label><input id="mb-addr" value="${esc(prefillCustomer?.address || '')}"></div>
     <div class="form-row">
       <div class="field"><label>Service</label><input id="mb-service" value="Skimming & Re-Skimming"></div>
       <div class="field"><label>Quoted Amount (£)</label><input id="mb-quoted" type="number" step="0.01" placeholder="e.g. 480"></div>
@@ -725,6 +1091,18 @@ function openManualBookingModal(prefillWorkDate = '') {
     `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="mb-save">Save Job</button>`,
     true
   );
+  const fillCust = c => {
+    if (!c) return;
+    document.getElementById('mb-name').value = c.name || '';
+    document.getElementById('mb-phone').value = c.phone || '';
+    document.getElementById('mb-email').value = c.email || '';
+    document.getElementById('mb-post').value = c.postcode || '';
+    document.getElementById('mb-addr').value = c.address || '';
+  };
+  document.getElementById('mb-cust-pick').onchange = e => {
+    fillCust(state.customers.find(x => x.id === Number(e.target.value)));
+  };
+  document.getElementById('mb-phone-pick').onclick = () => pickPhoneContact(c => { fillCust(c); toast('Loaded from phone contacts!'); });
   document.getElementById('mb-save').onclick = async () => {
     const workDate = document.getElementById('mb-work-date').value;
     const visitDate = document.getElementById('mb-visit-date').value;
@@ -849,6 +1227,7 @@ async function renderInvoices(main) {
                 <div style="display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap">
                   <a class="btn btn-outline btn-sm" target="_blank" href="${esc(inv.view_url)}">View</a>
                   <a class="btn btn-outline btn-sm" href="${esc(inv.pdf_url)}" download="Invoice-${esc(inv.invoice_number)}.pdf">PDF</a>
+                  <button class="btn btn-outline btn-sm" data-iwa="${inv.id}">Share PDF</button>
                   <button class="btn btn-outline btn-sm" data-iedit="${inv.id}">Edit</button>
                   <button class="btn btn-green btn-sm" data-isend="${inv.id}">Email</button>
                   ${inv.customer_phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(waLink(inv.customer_phone, `Hi ${inv.customer_name}, here is your invoice ${inv.invoice_number} (${money(inv.balance)} due) from John Kildunne Plastering: ${inv.view_url}`))}">WhatsApp</a>` : ''}
@@ -862,6 +1241,10 @@ async function renderInvoices(main) {
     </div>`;
 
   document.getElementById('new-inv-btn').onclick = () => openDocModal('invoice');
+  main.querySelectorAll('[data-iwa]').forEach(b => b.onclick = () => {
+    const inv = state.invoices.find(x => x.id === Number(b.dataset.iwa));
+    if (inv) shareDocPdf(inv, 'invoice');
+  });
   main.querySelectorAll('[data-iedit]').forEach(b => b.onclick = () => openDocModal('invoice', state.invoices.find(x => x.id === Number(b.dataset.iedit))));
   main.querySelectorAll('[data-isend]').forEach(b => b.onclick = async () => {
     try {
@@ -912,7 +1295,8 @@ async function renderInvoices(main) {
   });
 }
 
-function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate = '') {
+async function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate = '') {
+  await ensureCustomersLoaded();
   const isQuote = type === 'quote';
   const s = state.settingsData?.settings || {};
   const priceList = state.settingsData?.price_list || [];
@@ -934,8 +1318,22 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
     : new Date(Date.now() + (Number(isQuote ? s.quote_valid_days : s.payment_terms_days) || 14) * 86400000).toISOString().slice(0, 10);
   const workDate = existing?.work_date || fromBooking?.work_date || prefillWorkDate || '';
   const workEnd = existing?.work_end_date || fromBooking?.work_end_date || workDate || '';
+  const hasSavedBank = !!(String(s.sort_code || '').trim() && String(s.account_number || '').trim());
+  const beforePhotos = (isQuote ? (existing?.before_photos || fromBooking?.before_photos || []) : []);
 
   const bodyHtml = `
+    <div class="picker-bar">
+      <select id="doc-cust-pick" style="flex:1;min-width:0;padding:7px 8px;border:1px solid var(--plaster-300);border-radius:6px;font-size:0.86rem">
+        <option value="">Pick saved customer…</option>
+        ${state.customers.map(c => `<option value="${c.id}">${esc(c.name)}${c.postcode ? ' (' + esc(c.postcode) + ')' : ''}</option>`).join('')}
+      </select>
+      <button type="button" class="btn btn-outline btn-sm" id="doc-phone-pick">&#128241; Phone Contacts</button>
+    </div>
+    ${!isQuote ? `
+    <div class="form-row">
+      <div class="field"><label>Invoice Number</label><input id="doc-inv-num" placeholder="Auto (e.g. INV-1001)" value="${esc(existing?.invoice_number || '')}"></div>
+      <div class="field"><label>Job Summary Title</label><input id="doc-title" placeholder="e.g. Lounge walls &amp; ceiling skim" value="${esc(jobTitle)}"></div>
+    </div>` : ''}
     <div class="form-row">
       <div class="field"><label>Customer Name *</label><input id="doc-name" value="${esc(custName)}"></div>
       <div class="field"><label>Customer Email (for sending)</label><input id="doc-email" type="email" value="${esc(custEmail)}"></div>
@@ -944,8 +1342,8 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
       <div class="field"><label>Phone</label><input id="doc-phone" value="${esc(custPhone)}"></div>
       <div class="field"><label>Address / Postcode</label><input id="doc-addr" value="${esc(custAddr)}"></div>
     </div>
-    <div class="form-row-3">
-      <div class="field"><label>Job Summary Title</label><input id="doc-title" placeholder="e.g. Lounge walls &amp; ceiling skim" value="${esc(jobTitle)}"></div>
+    <div class="${isQuote ? 'form-row-3' : 'form-row'}">
+      ${isQuote ? `<div class="field"><label>Job Summary Title</label><input id="doc-title" placeholder="e.g. Lounge walls &amp; ceiling skim" value="${esc(jobTitle)}"></div>` : ''}
       <div class="field"><label>Issue Date</label><input id="doc-issue" type="date" value="${esc(existing?.issue_date || today)}"></div>
       <div class="field"><label>${isQuote ? 'Valid Until' : 'Due Date'}</label><input id="doc-due" type="date" value="${esc(dueOrValid)}"></div>
     </div>
@@ -992,6 +1390,45 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
       </div>
     </div>
 
+    ${!isQuote ? `
+    <div class="inline-bank-box">
+      <div class="inline-bank-head">
+        <strong>Bank Details (shown on this invoice)</strong>
+        <button type="button" class="btn btn-outline btn-sm" id="doc-bank-toggle">${hasSavedBank ? 'Edit Bank Details' : 'Hide'}</button>
+      </div>
+      <div class="inline-bank-summary" id="doc-bank-summary" ${hasSavedBank ? '' : 'hidden'}>
+        ${esc(s.bank_name || 'Bank')} &bull; ${esc(s.account_name || 'John Kildunne')} &bull; Sort: <strong>${esc(s.sort_code || '—')}</strong> &bull; Acc: <strong>${esc(s.account_number || '—')}</strong>
+      </div>
+      <div class="inline-bank-fields" id="doc-bank-fields" ${hasSavedBank ? 'hidden' : ''}>
+        <div class="form-row">
+          <div class="field"><label>Bank Name</label><input id="doc-bank-name" placeholder="e.g. Lloyds / NatWest / Monzo" value="${esc(s.bank_name || '')}"></div>
+          <div class="field"><label>Account Name</label><input id="doc-acc-name" placeholder="John Kildunne" value="${esc(s.account_name || '')}"></div>
+        </div>
+        <div class="form-row">
+          <div class="field" style="margin-bottom:0"><label>Sort Code</label><input id="doc-sort-code" placeholder="00-00-00" value="${esc(s.sort_code || '')}"></div>
+          <div class="field" style="margin-bottom:0"><label>Account Number</label><input id="doc-acc-num" placeholder="12345678" value="${esc(s.account_number || '')}"></div>
+        </div>
+      </div>
+    </div>` : `
+    <div class="doc-before-box">
+      <strong>Before Photos (for this quote)</strong>
+      ${beforePhotos.length ? `
+      <div class="jphoto-row" id="doc-before-existing" style="margin-bottom:10px">
+        ${beforePhotos.map(p => {
+          const url = p.url || p;
+          const thumb = p.thumb_url || url;
+          return `<div class="jphoto-tile" ${p.id ? `data-doc-jp="${p.id}"` : ''}>
+            <a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(thumb)}" alt="Before photo"></a>
+            ${p.id ? `<div class="jphoto-actions"><button type="button" class="mini-btn danger" data-doc-jp-del="${p.id}" title="Delete">&times;</button></div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>` : ''}
+      <div class="field" style="margin-bottom:0">
+        <label>Take or Add Before Photos</label>
+        <input type="file" id="doc-before-photos" accept="image/*" multiple>
+      </div>
+    </div>`}
+
     <div class="field" style="margin-top:12px"><label>Notes</label><textarea id="doc-notes" rows="2">${esc(existing?.notes || (isQuote ? '' : (s.invoice_notes || '')))}</textarea></div>`;
 
   openModal(
@@ -1002,6 +1439,44 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
      <button class="btn btn-green" id="doc-save-btn">Save ${isQuote ? 'Quote' : 'Invoice'}</button>
      <button class="btn btn-primary" id="doc-save-send-btn">Save &amp; Email Customer</button>`
   );
+
+  const fillDocCust = c => {
+    if (!c) return;
+    document.getElementById('doc-name').value = c.name || '';
+    document.getElementById('doc-email').value = c.email || '';
+    document.getElementById('doc-phone').value = c.phone || '';
+    document.getElementById('doc-addr').value = [c.address, c.postcode].filter(Boolean).join(', ');
+  };
+  document.getElementById('doc-cust-pick').onchange = e => {
+    fillDocCust(state.customers.find(x => x.id === Number(e.target.value)));
+  };
+  document.getElementById('doc-phone-pick').onclick = () => pickPhoneContact(c => {
+    fillDocCust(c);
+    toast('Loaded from phone contacts!');
+  });
+
+  if (!isQuote) {
+    const toggleBtn = document.getElementById('doc-bank-toggle');
+    const fieldsEl = document.getElementById('doc-bank-fields');
+    const summaryEl = document.getElementById('doc-bank-summary');
+    toggleBtn?.addEventListener('click', () => {
+      const opening = fieldsEl.hidden;
+      fieldsEl.hidden = !opening;
+      if (summaryEl) summaryEl.hidden = opening;
+      toggleBtn.textContent = opening ? 'Hide' : 'Edit Bank Details';
+    });
+  } else {
+    document.querySelectorAll('[data-doc-jp-del]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!confirm('Delete this before photo?')) return;
+        try {
+          await api('admin/job-photos/' + btn.dataset.docJpDel, { method: 'DELETE' });
+          btn.closest('.jphoto-tile')?.remove();
+          toast('Before photo deleted');
+        } catch (e) { toast(e.message); }
+      };
+    });
+  }
 
   const itemsWrap = document.getElementById('line-items');
   const recalc = () => {
@@ -1072,6 +1547,16 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
     })).filter(i => i.description !== '');
     const vr = document.getElementById('doc-vat-on').checked ? (Number(s.vat_rate) || 20) : 0;
 
+    let bankPayload;
+    if (!isQuote) {
+      bankPayload = {
+        bank_name: document.getElementById('doc-bank-name')?.value.trim() ?? '',
+        account_name: document.getElementById('doc-acc-name')?.value.trim() ?? '',
+        sort_code: document.getElementById('doc-sort-code')?.value.trim() ?? '',
+        account_number: document.getElementById('doc-acc-num')?.value.trim() ?? '',
+      };
+    }
+
     try {
       const endpoint = isQuote ? 'admin/quotes' : 'admin/invoices';
       const saved = await api(endpoint, {
@@ -1080,6 +1565,8 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
           id: existing?.id || 0,
           booking_id: existing?.booking_id || fromBooking?.id || null,
           quote_id: existing?.quote_id || null,
+          invoice_number: !isQuote ? (document.getElementById('doc-inv-num')?.value.trim() || '') : undefined,
+          bank_details: bankPayload,
           customer_name: document.getElementById('doc-name').value.trim(),
           customer_email: document.getElementById('doc-email').value.trim(),
           customer_phone: document.getElementById('doc-phone').value.trim(),
@@ -1095,7 +1582,26 @@ function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate
           items: lineItems,
         },
       });
+      if (!isQuote && bankPayload && state.settingsData?.settings) {
+        Object.assign(state.settingsData.settings, bankPayload);
+      }
       const rec = isQuote ? saved.quote : saved.invoice;
+      if (isQuote) {
+        const bpInput = document.getElementById('doc-before-photos');
+        if (bpInput && bpInput.files && bpInput.files.length > 0) {
+          const fd = new FormData();
+          fd.append('quote_id', String(rec.id));
+          if (rec.booking_id || fromBooking?.id) fd.append('booking_id', String(rec.booking_id || fromBooking.id));
+          fd.append('phase', 'before');
+          fd.append('caption', `Before quote ${rec.quote_number}`);
+          for (const f of bpInput.files) fd.append('photos[]', f);
+          try {
+            await api('admin/job-photos', { method: 'POST', body: fd });
+          } catch (pe) {
+            toast('Quote saved, photo upload error: ' + pe.message);
+          }
+        }
+      }
       if (mode === 'send') {
         const mailRes = await api(`${endpoint}/${rec.id}/send`, { method: 'POST' });
         toast(mailRes.mail?.message || `${isQuote ? 'Quote' : 'Invoice'} sent!`);
@@ -1346,6 +1852,16 @@ async function renderSettings(main) {
     <div class="page-head">
       <div><h1>Settings, Bank Details &amp; SEO</h1><p>Configure invoice bank details, Gmail/SMTP email sending, Google Places sync, Search Console, and your price list.</p></div>
       <div class="head-actions"><a class="btn btn-outline" href="/api/admin/backup">Download JSON Backup</a></div>
+    </div>
+
+    <div class="apk-card">
+      <div>
+        <h2>John&rsquo;s Android App (APK)</h2>
+        <p>Install the dedicated Android app on John&rsquo;s phone for one-tap <strong>Google Sign-In</strong>, importing customers straight from <strong>Phone Contacts</strong>, snapping <strong>Before &amp; After job photos</strong>, sending numbered invoices with bank details, and sharing quote/invoice PDFs straight to WhatsApp.</p>
+      </div>
+      <div class="apk-card-actions">
+        <a class="btn btn-primary" href="https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk" target="_blank" rel="noopener">Download Android APK</a>
+      </div>
     </div>
 
     <form id="settings-form">

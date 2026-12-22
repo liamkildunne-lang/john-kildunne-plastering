@@ -47,7 +47,44 @@ function hydrate_quote(array $row): array
     $row['items'] = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$row['id']])->fetchAll();
     $row['view_url'] = base_url() . '/view.php?type=quote&token=' . urlencode($row['token']);
     $row['pdf_url'] = base_url() . '/api/pdf?type=quote&token=' . urlencode($row['token']);
+    $bid = !empty($row['booking_id']) ? (int)$row['booking_id'] : null;
+    $before = get_job_photos($bid, (int)$row['id'], 'before');
+    if ($bid) {
+        $bk = q('SELECT photos_json FROM bookings WHERE id = ?', [$bid])->fetch();
+        if ($bk) {
+            foreach ((json_decode((string)$bk['photos_json'], true) ?: []) as $legacyUrl) {
+                $before[] = ['id' => 0, 'phase' => 'before', 'url' => $legacyUrl, 'thumb_url' => $legacyUrl, 'caption' => 'Customer quote photo', 'legacy' => true];
+            }
+        }
+    }
+    $row['before_photos'] = $before;
+    $row['after_photos'] = get_job_photos($bid, (int)$row['id'], 'after');
     return $row;
+}
+
+function enrich_booking(array $b): array
+{
+    $bid = (int)$b['id'];
+    $b['photos'] = json_decode((string)($b['photos_json'] ?? '[]'), true) ?: [];
+    $before = [];
+    foreach ($b['photos'] as $legacyUrl) {
+        $before[] = ['id' => 0, 'phase' => 'before', 'url' => $legacyUrl, 'thumb_url' => $legacyUrl, 'caption' => 'Customer upload', 'legacy' => true];
+    }
+    foreach (get_job_photos($bid, null, 'before') as $jp) {
+        $before[] = $jp;
+    }
+    $b['before_photos'] = $before;
+    $b['after_photos'] = get_job_photos($bid, null, 'after');
+    $b['whatsapp_url'] = whatsapp_url((string)$b['phone'], "Hi {$b['customer_name']}, it's John Kildunne Plastering regarding your quote request ({$b['ref']}).");
+    $lq = q('SELECT id, quote_number, total, status, token FROM quotes WHERE booking_id = ? ORDER BY id DESC LIMIT 1', [$bid])->fetch();
+    $b['latest_quote_id'] = $lq ? (int)$lq['id'] : null;
+    $b['latest_quote_number'] = $lq ? $lq['quote_number'] : null;
+    $b['latest_quote_total'] = $lq ? (float)$lq['total'] : 0.0;
+    $li = q('SELECT id, invoice_number, total, amount_paid, status FROM invoices WHERE booking_id = ? ORDER BY id DESC LIMIT 1', [$bid])->fetch();
+    $b['latest_invoice_id'] = $li ? (int)$li['id'] : null;
+    $b['latest_invoice_number'] = $li ? $li['invoice_number'] : null;
+    $b['latest_invoice_balance'] = $li ? max(0.0, round((float)$li['total'] - (float)$li['amount_paid'], 2)) : 0.0;
+    return $b;
 }
 
 function hydrate_invoice(array $row): array
@@ -141,10 +178,11 @@ try {
 
         $ref = next_ref('booking_prefix', 'next_booking_num', 'JKP-');
         $now = date('c');
+        $custId = upsert_customer($name, $phone, $email, $address, $postcode);
         q(
-            'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, alt_date, photos_json, status, source, ip_address, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$ref, $name, $phone, $email, $address, $postcode, $service, $scope, $desc, $prefDate, $prefSlot, $altDate, json_encode($savedPhotos), 'new', 'website', client_ip(), $now, $now]
+            'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, alt_date, customer_id, photos_json, status, source, ip_address, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$ref, $name, $phone, $email, $address, $postcode, $service, $scope, $desc, $prefDate, $prefSlot, $altDate, $custId, json_encode($savedPhotos), 'new', 'website', client_ip(), $now, $now]
         );
         $booking = q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch();
         send_booking_emails($booking);
@@ -247,7 +285,8 @@ try {
             header('Location: /admin/?auth_error=not_configured', true, 302);
             exit;
         }
-        header('Location: ' . google_oauth_authorize_url(), true, 302);
+        $isApp = !empty($_GET['app']);
+        header('Location: ' . google_oauth_authorize_url($isApp), true, 302);
         exit;
     }
 
@@ -259,7 +298,12 @@ try {
         $code = trim((string)($_GET['code'] ?? ''));
         $state = trim((string)($_GET['state'] ?? ''));
         try {
-            google_oauth_handle_callback($code, $state);
+            $res = google_oauth_handle_callback($code, $state);
+            if (!empty($res['is_app']) && !empty($res['app_token'])) {
+                header('Content-Type: text/html; charset=utf-8');
+                echo render_app_handoff_page('jkpadmin://auth?token=' . rawurlencode((string)$res['app_token']), (string)($res['admin']['name'] ?? 'John Kildunne'));
+                exit;
+            }
             header('Location: /admin/', true, 302);
             exit;
         } catch (Throwable $e) {
@@ -276,6 +320,26 @@ try {
             header('Location: /admin/?auth_error=' . $err, true, 302);
             exit;
         }
+    }
+
+    if ($route === 'auth/app-exchange' && $method === 'GET') {
+        $token = trim((string)($_GET['token'] ?? ''));
+        $now = time();
+        q('DELETE FROM app_login_tokens WHERE expires_at < ?', [$now]);
+        $row = $token !== '' ? q('SELECT token, admin_id, expires_at FROM app_login_tokens WHERE token = ?', [$token])->fetch() : null;
+        if (!$row || (int)$row['expires_at'] < $now) {
+            header('Location: /admin/?auth_error=invalid_state', true, 302);
+            exit;
+        }
+        q('DELETE FROM app_login_tokens WHERE token = ?', [$token]);
+        start_app_session();
+        session_regenerate_id(true);
+        $_SESSION['admin_id'] = (int)$row['admin_id'];
+        if (empty($_SESSION['csrf'])) {
+            $_SESSION['csrf'] = bin2hex(random_bytes(24));
+        }
+        header('Location: /admin/', true, 302);
+        exit;
     }
 
     if ($route === 'auth/setup' && $method === 'POST') {
@@ -357,10 +421,7 @@ try {
             }
             $paidThisMonth = (float)q('SELECT COALESCE(SUM(amount), 0) FROM invoice_payments WHERE paid_date >= ?', [$monthStart])->fetchColumn();
             $recentBookings = q("SELECT * FROM bookings WHERE status NOT IN ('archived','paid') ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'visit_booked' THEN 1 WHEN 'quoted' THEN 2 WHEN 'booked' THEN 3 ELSE 4 END, created_at DESC LIMIT 10")->fetchAll();
-            foreach ($recentBookings as &$b) {
-                $b['photos'] = json_decode((string)$b['photos_json'], true) ?: [];
-                $b['whatsapp_url'] = whatsapp_url((string)$b['phone'], "Hi {$b['customer_name']}, it's John Kildunne Plastering regarding your quote request ({$b['ref']}).");
-            }
+            $recentBookings = array_map('enrich_booking', $recentBookings);
             $photosCount = (int)q('SELECT COUNT(*) FROM photos WHERE is_visible = 1')->fetchColumn();
             $samplePhotos = (int)q("SELECT COUNT(*) FROM photos WHERE source = 'sample'")->fetchColumn();
             $mailPassSet = trim(mail_config()['smtp_pass']) !== '';
@@ -382,6 +443,203 @@ try {
                 'mail_configured' => $mailPassSet,
                 'google_configured' => trim(get_setting('google_api_key')) !== '',
             ]);
+        }
+
+        // Customers Contacts Directory
+        if ($route === 'admin/customers' && $method === 'GET') {
+            // Auto-backfill customers from existing bookings, quotes, and invoices if missing
+            foreach (q('SELECT customer_name, phone, email, address, postcode FROM bookings')->fetchAll() as $bk) {
+                upsert_customer((string)$bk['customer_name'], (string)$bk['phone'], (string)$bk['email'], (string)$bk['address'], (string)$bk['postcode']);
+            }
+            foreach (q('SELECT customer_name, customer_phone, customer_email, customer_addr FROM quotes')->fetchAll() as $qr) {
+                upsert_customer((string)$qr['customer_name'], (string)$qr['customer_phone'], (string)$qr['customer_email'], (string)$qr['customer_addr'], '');
+            }
+            foreach (q('SELECT customer_name, customer_phone, customer_email, customer_addr FROM invoices')->fetchAll() as $ir) {
+                upsert_customer((string)$ir['customer_name'], (string)$ir['customer_phone'], (string)$ir['customer_email'], (string)$ir['customer_addr'], '');
+            }
+
+            $customers = q('SELECT * FROM customers ORDER BY LOWER(name) ASC, id DESC')->fetchAll();
+            $allBookings = q('SELECT id, customer_id, customer_name, phone, email, status FROM bookings')->fetchAll();
+            $allQuotes = q('SELECT id, customer_name, customer_phone, customer_email, total FROM quotes')->fetchAll();
+            $allInvoices = q('SELECT id, customer_name, customer_phone, customer_email, total, amount_paid FROM invoices')->fetchAll();
+
+            $match = function (array $c, string $name, string $phone, string $email): bool {
+                $ce = strtolower(trim((string)$c['email']));
+                $ie = strtolower(trim($email));
+                if ($ce !== '' && $ie !== '' && $ce === $ie) return true;
+                $cp = preg_replace('/\D/', '', (string)$c['phone']) ?? '';
+                $ip = preg_replace('/\D/', '', $phone) ?? '';
+                if (strlen($cp) >= 7 && strlen($ip) >= 7 && $cp === $ip) return true;
+                return strtolower(trim((string)$c['name'])) === strtolower(trim($name));
+            };
+
+            foreach ($customers as &$c) {
+                $bCnt = 0; $qCnt = 0; $iCnt = 0; $invoiced = 0.0; $owed = 0.0;
+                foreach ($allBookings as $bk) {
+                    if ($bk['customer_id'] == $c['id'] || $match($c, (string)$bk['customer_name'], (string)$bk['phone'], (string)$bk['email'])) $bCnt++;
+                }
+                foreach ($allQuotes as $qr) {
+                    if ($match($c, (string)$qr['customer_name'], (string)$qr['customer_phone'], (string)$qr['customer_email'])) $qCnt++;
+                }
+                foreach ($allInvoices as $ir) {
+                    if ($match($c, (string)$ir['customer_name'], (string)$ir['customer_phone'], (string)$ir['customer_email'])) {
+                        $iCnt++;
+                        $invoiced += (float)$ir['total'];
+                        $owed += max(0.0, (float)$ir['total'] - (float)$ir['amount_paid']);
+                    }
+                }
+                $c['bookings_count'] = $bCnt;
+                $c['quotes_count'] = $qCnt;
+                $c['invoices_count'] = $iCnt;
+                $c['total_invoiced'] = round($invoiced, 2);
+                $c['total_owed'] = round($owed, 2);
+                $c['whatsapp_url'] = $c['phone'] ? whatsapp_url((string)$c['phone'], "Hi {$c['name']}, it's John Kildunne Plastering.") : '';
+            }
+            json_out(['customers' => $customers]);
+        }
+
+        if ($route === 'admin/customers' && $method === 'POST') {
+            $in = json_body();
+            $name = trim((string)($in['name'] ?? ''));
+            if ($name === '') json_out(['error' => 'Customer name is required.'], 422);
+            $phone = trim((string)($in['phone'] ?? ''));
+            $email = trim((string)($in['email'] ?? ''));
+            $address = trim((string)($in['address'] ?? ''));
+            $postcode = strtoupper(trim((string)($in['postcode'] ?? '')));
+            $notes = trim((string)($in['notes'] ?? ''));
+            $id = !empty($in['id']) ? (int)$in['id'] : 0;
+            $now = date('c');
+
+            if ($id > 0) {
+                $existing = q('SELECT id FROM customers WHERE id = ?', [$id])->fetch();
+                if (!$existing) json_out(['error' => 'Customer not found.'], 404);
+                q(
+                    'UPDATE customers SET name = ?, phone = ?, email = ?, address = ?, postcode = ?, notes = ?, updated_at = ? WHERE id = ?',
+                    [$name, $phone, $email, $address, $postcode, $notes, $now, $id]
+                );
+            } else {
+                q(
+                    'INSERT INTO customers (name, phone, email, address, postcode, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    [$name, $phone, $email, $address, $postcode, $notes, $now, $now]
+                );
+                $id = (int)db()->lastInsertId();
+            }
+            json_out(['ok' => true, 'customer' => q('SELECT * FROM customers WHERE id = ?', [$id])->fetch()], 201);
+        }
+
+        if (preg_match('#^admin/customers/(\d+)$#', $route, $m) && $method === 'DELETE') {
+            q('DELETE FROM customers WHERE id = ?', [(int)$m[1]]);
+            json_out(['ok' => true]);
+        }
+
+        // Before & After Job Photos
+        if ($route === 'admin/job-photos' && $method === 'POST') {
+            $destDir = PUBLIC_ROOT . '/uploads/jobs';
+            if (!is_dir($destDir)) @mkdir($destDir, 0775, true);
+            $bookingId = !empty($_POST['booking_id']) ? (int)$_POST['booking_id'] : null;
+            $quoteId = !empty($_POST['quote_id']) ? (int)$_POST['quote_id'] : null;
+            $phase = (($_POST['phase'] ?? 'before') === 'after') ? 'after' : 'before';
+            $caption = trim((string)($_POST['caption'] ?? ''));
+            $publish = !empty($_POST['publish_to_gallery']);
+            $now = date('c');
+
+            $files = $_FILES['photos'] ?? null;
+            if (!$files || empty($files['name'])) {
+                json_out(['error' => 'Please choose or snap at least one photo.'], 422);
+            }
+            $names = is_array($files['name']) ? $files['name'] : [$files['name']];
+            $tmps = is_array($files['tmp_name']) ? $files['tmp_name'] : [$files['tmp_name']];
+            $errs = is_array($files['error']) ? $files['error'] : [$files['error']];
+            $added = [];
+            $galleryDir = PUBLIC_ROOT . '/uploads/gallery';
+            if ($publish && !is_dir($galleryDir)) @mkdir($galleryDir, 0775, true);
+
+            for ($i = 0; $i < count($names); $i++) {
+                if (($errs[$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+                $base = 'job-' . $phase . '-' . date('YmdHis') . '-' . bin2hex(random_bytes(4));
+                $saved = save_resized_image($tmps[$i], $destDir, $base, 1400, 640);
+                if (!$saved) continue;
+
+                q(
+                    'INSERT INTO job_photos (booking_id, quote_id, phase, filename, thumb_file, caption, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [$bookingId, $quoteId, $phase, $saved['filename'], $saved['thumb_file'], $caption, $now]
+                );
+                $jpId = (int)db()->lastInsertId();
+                $jp = q('SELECT * FROM job_photos WHERE id = ?', [$jpId])->fetch();
+                $jp['url'] = '/uploads/jobs/' . $jp['filename'];
+                $jp['thumb_url'] = '/uploads/jobs/' . ($jp['thumb_file'] ?: $jp['filename']);
+                $added[] = $jp;
+
+                if ($publish) {
+                    $gBase = 'fin-' . date('YmdHis') . '-' . bin2hex(random_bytes(4));
+                    @copy($destDir . '/' . $saved['filename'], $galleryDir . '/' . $gBase . '.jpg');
+                    @copy($destDir . '/' . $saved['thumb_file'], $galleryDir . '/thumb-' . $gBase . '.jpg');
+                    q(
+                        'INSERT INTO photos (filename, thumb_file, storage_dir, caption, category, source, is_visible, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                        [$gBase . '.jpg', 'thumb-' . $gBase . '.jpg', 'uploads/gallery', $caption ?: 'Completed plastering project by John Kildunne', 'skimming', 'upload', 70, $now]
+                    );
+                }
+            }
+            if (empty($added)) json_out(['error' => 'Could not process uploaded photo(s). Use JPG, PNG, or WebP.'], 422);
+            json_out(['ok' => true, 'added' => $added], 201);
+        }
+
+        if (preg_match('#^admin/job-photos/(\d+)/publish$#', $route, $m) && $method === 'POST') {
+            $jp = q('SELECT * FROM job_photos WHERE id = ?', [(int)$m[1]])->fetch();
+            if (!$jp) json_out(['error' => 'Photo not found.'], 404);
+            $srcMain = PUBLIC_ROOT . '/uploads/jobs/' . basename((string)$jp['filename']);
+            $srcThumb = PUBLIC_ROOT . '/uploads/jobs/' . basename((string)($jp['thumb_file'] ?: $jp['filename']));
+            if (!is_file($srcMain)) json_out(['error' => 'Photo file missing on disk.'], 404);
+            $galleryDir = PUBLIC_ROOT . '/uploads/gallery';
+            if (!is_dir($galleryDir)) @mkdir($galleryDir, 0775, true);
+            $gBase = 'fin-' . date('YmdHis') . '-' . bin2hex(random_bytes(4));
+            @copy($srcMain, $galleryDir . '/' . $gBase . '.jpg');
+            if (is_file($srcThumb)) @copy($srcThumb, $galleryDir . '/thumb-' . $gBase . '.jpg');
+            $cap = trim((string)($jp['caption'] ?? '')) ?: 'Completed plastering work by John Kildunne';
+            q(
+                'INSERT INTO photos (filename, thumb_file, storage_dir, caption, category, source, is_visible, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                [$gBase . '.jpg', is_file($srcThumb) ? 'thumb-' . $gBase . '.jpg' : $gBase . '.jpg', 'uploads/gallery', $cap, 'skimming', 'upload', 70, date('c')]
+            );
+            json_out(['ok' => true]);
+        }
+
+        if (preg_match('#^admin/job-photos/(\d+)$#', $route, $m) && $method === 'DELETE') {
+            $jp = q('SELECT * FROM job_photos WHERE id = ?', [(int)$m[1]])->fetch();
+            if (!$jp) json_out(['error' => 'Photo not found.'], 404);
+            foreach (array_unique(array_filter([$jp['filename'], $jp['thumb_file']])) as $f) {
+                $full = PUBLIC_ROOT . '/uploads/jobs/' . basename((string)$f);
+                if (is_file($full)) @unlink($full);
+            }
+            q('DELETE FROM job_photos WHERE id = ?', [(int)$m[1]]);
+            json_out(['ok' => true]);
+        }
+
+        // Close Off Job
+        if (preg_match('#^admin/bookings/(\d+)/close$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $booking = q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch();
+            if (!$booking) json_out(['error' => 'Booking not found.'], 404);
+            $in = json_body();
+            $status = in_array(($in['status'] ?? 'completed'), ['completed', 'paid'], true) ? (string)$in['status'] : 'completed';
+            $now = date('c');
+            $notes = trim((string)($in['completion_notes'] ?? ''));
+            $mergedNotes = (string)$booking['admin_notes'];
+            if ($notes !== '') {
+                $mergedNotes = trim($mergedNotes . ($mergedNotes !== '' ? "\n" : '') . '[Closed ' . date('d/m/Y') . '] ' . $notes);
+            }
+            q('UPDATE bookings SET status = ?, completed_at = ?, admin_notes = ?, updated_at = ? WHERE id = ?', [$status, $now, $mergedNotes, $now, $id]);
+
+            if ($status === 'paid' && !empty($in['mark_invoice_paid'])) {
+                foreach (q("SELECT * FROM invoices WHERE booking_id = ? AND status != 'paid'", [$id])->fetchAll() as $inv) {
+                    $bal = max(0.0, round((float)$inv['total'] - (float)$inv['amount_paid'], 2));
+                    if ($bal > 0.004) {
+                        q('INSERT INTO invoice_payments (invoice_id, amount, method, paid_date, reference, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                          [$inv['id'], $bal, trim((string)($in['pay_method'] ?? 'Bank transfer')), date('Y-m-d'), $inv['invoice_number'], 'Marked paid on job close-off', $now]);
+                        recalc_invoice_paid((int)$inv['id']);
+                    }
+                }
+            }
+            json_out(['ok' => true, 'booking' => enrich_booking(q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch())]);
         }
 
         // Work Calendar & Daily Quoted Money
@@ -561,10 +819,7 @@ try {
             } else {
                 $rows = q('SELECT * FROM bookings ORDER BY created_at DESC')->fetchAll();
             }
-            foreach ($rows as &$b) {
-                $b['photos'] = json_decode((string)$b['photos_json'], true) ?: [];
-                $b['whatsapp_url'] = whatsapp_url((string)$b['phone'], "Hi {$b['customer_name']}, it's John Kildunne Plastering regarding your quote request ({$b['ref']}).");
-            }
+            $rows = array_map('enrich_booking', $rows);
             json_out(['bookings' => $rows]);
         }
 
@@ -579,16 +834,21 @@ try {
             if ($workDate !== '' && ($workEndDate === '' || $workEndDate < $workDate)) $workEndDate = $workDate;
             $visitDate = trim((string)($in['visit_date'] ?? ''));
             $quotedAmt = max(0.0, round((float)($in['quoted_amount'] ?? 0), 2));
+            $phone = trim((string)($in['phone'] ?? ''));
+            $email = trim((string)($in['email'] ?? ''));
+            $addr = trim((string)($in['address'] ?? ''));
+            $post = strtoupper(trim((string)($in['postcode'] ?? '')));
+            $custId = upsert_customer($name, $phone, $email, $addr, $post);
             q(
-                'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, confirmed_visit, visit_date, work_date, work_end_date, quoted_amount, status, admin_notes, source, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, confirmed_visit, visit_date, work_date, work_end_date, quoted_amount, customer_id, status, admin_notes, source, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 [
                     $ref,
                     $name,
-                    trim((string)($in['phone'] ?? '')),
-                    trim((string)($in['email'] ?? '')),
-                    trim((string)($in['address'] ?? '')),
-                    strtoupper(trim((string)($in['postcode'] ?? ''))),
+                    $phone,
+                    $email,
+                    $addr,
+                    $post,
                     trim((string)($in['service_type'] ?? 'Skimming & Re-Skimming')),
                     trim((string)($in['room_scope'] ?? '')),
                     trim((string)($in['description'] ?? '')),
@@ -599,6 +859,7 @@ try {
                     $workDate,
                     $workEndDate,
                     $quotedAmt,
+                    $custId,
                     trim((string)($in['status'] ?? ($workDate !== '' ? 'booked' : ($visitDate !== '' ? 'visit_booked' : 'new')))),
                     trim((string)($in['admin_notes'] ?? '')),
                     'manual',
@@ -606,7 +867,7 @@ try {
                     $now,
                 ]
             );
-            json_out(['ok' => true, 'booking' => q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch()], 201);
+            json_out(['ok' => true, 'booking' => enrich_booking(q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch())], 201);
         }
 
         if (preg_match('#^admin/bookings/(\d+)$#', $route, $m)) {
@@ -663,6 +924,7 @@ try {
             if (empty($calc['items'])) json_out(['error' => 'Please add at least one line item to the quote.'], 422);
             $custName = trim((string)($in['customer_name'] ?? ''));
             if ($custName === '') json_out(['error' => 'Customer name is required.'], 422);
+            upsert_customer($custName, trim((string)($in['customer_phone'] ?? '')), trim((string)($in['customer_email'] ?? '')), trim((string)($in['customer_addr'] ?? '')), '');
 
             $now = date('c');
             $issue = trim((string)($in['issue_date'] ?? date('Y-m-d')));
@@ -814,27 +1076,54 @@ try {
             $custName = trim((string)($in['customer_name'] ?? ''));
             if ($custName === '') json_out(['error' => 'Customer name is required.'], 422);
 
+            // Allow John to enter/update his bank details straight from the Invoice form
+            if (!empty($in['bank_details']) && is_array($in['bank_details'])) {
+                foreach (['bank_name', 'account_name', 'sort_code', 'account_number'] as $bk) {
+                    if (array_key_exists($bk, $in['bank_details'])) {
+                        set_setting($bk, trim((string)$in['bank_details'][$bk]));
+                    }
+                }
+            }
+
+            $custEmail = trim((string)($in['customer_email'] ?? ''));
+            $custPhone = trim((string)($in['customer_phone'] ?? ''));
+            $custAddr  = trim((string)($in['customer_addr'] ?? ''));
+            upsert_customer($custName, $custPhone, $custEmail, $custAddr, '');
+
             $now = date('c');
             $termsDays = max(0, (int)get_setting('payment_terms_days', '14'));
             $issue = trim((string)($in['issue_date'] ?? date('Y-m-d')));
             $due = trim((string)($in['due_date'] ?? date('Y-m-d', strtotime("+$termsDays days"))));
+            $customNum = trim((string)($in['invoice_number'] ?? ''));
             $id = !empty($in['id']) ? (int)$in['id'] : 0;
 
             if ($id > 0) {
                 $existing = q('SELECT * FROM invoices WHERE id = ?', [$id])->fetch();
                 if (!$existing) json_out(['error' => 'Invoice not found.'], 404);
+                $numToSave = $existing['invoice_number'];
+                if ($customNum !== '' && $customNum !== $existing['invoice_number']) {
+                    $dup = q('SELECT id FROM invoices WHERE invoice_number = ? AND id != ?', [$customNum, $id])->fetch();
+                    if ($dup) json_out(['error' => "Invoice number '$customNum' is already used."], 422);
+                    $numToSave = $customNum;
+                }
                 q(
-                    'UPDATE invoices SET customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, due_date=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, updated_at=? WHERE id=?',
+                    'UPDATE invoices SET invoice_number=?, customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, due_date=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, updated_at=? WHERE id=?',
                     [
-                        $custName, trim((string)($in['customer_email'] ?? '')), trim((string)($in['customer_phone'] ?? '')),
-                        trim((string)($in['customer_addr'] ?? '')), trim((string)($in['job_title'] ?? '')),
+                        $numToSave, $custName, $custEmail, $custPhone, $custAddr,
+                        trim((string)($in['job_title'] ?? '')),
                         $issue, $due, $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
                         trim((string)($in['notes'] ?? get_setting('invoice_notes'))), $now, $id,
                     ]
                 );
                 q('DELETE FROM invoice_items WHERE invoice_id = ?', [$id]);
             } else {
-                $num = next_ref('invoice_prefix', 'next_invoice_num', 'INV-');
+                if ($customNum !== '') {
+                    $dup = q('SELECT id FROM invoices WHERE invoice_number = ?', [$customNum])->fetch();
+                    if ($dup) json_out(['error' => "Invoice number '$customNum' is already used."], 422);
+                    $num = $customNum;
+                } else {
+                    $num = next_ref('invoice_prefix', 'next_invoice_num', 'INV-');
+                }
                 $token = bin2hex(random_bytes(16));
                 $bookingId = !empty($in['booking_id']) ? (int)$in['booking_id'] : null;
                 $quoteId = !empty($in['quote_id']) ? (int)$in['quote_id'] : null;
@@ -842,8 +1131,7 @@ try {
                     'INSERT INTO invoices (invoice_number, booking_id, quote_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, due_date, subtotal, vat_rate, vat_amount, total, amount_paid, notes, status, created_at, updated_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
                     [
-                        $num, $bookingId, $quoteId, $token, $custName, trim((string)($in['customer_email'] ?? '')),
-                        trim((string)($in['customer_phone'] ?? '')), trim((string)($in['customer_addr'] ?? '')),
+                        $num, $bookingId, $quoteId, $token, $custName, $custEmail, $custPhone, $custAddr,
                         trim((string)($in['job_title'] ?? '')), $issue, $due,
                         $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
                         trim((string)($in['notes'] ?? get_setting('invoice_notes'))), 'draft', $now, $now,

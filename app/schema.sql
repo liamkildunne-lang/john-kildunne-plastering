@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     work_date        TEXT NOT NULL DEFAULT '',
     work_end_date    TEXT NOT NULL DEFAULT '',
     quoted_amount    REAL NOT NULL DEFAULT 0,
+    customer_id      INTEGER,
+    completed_at     TEXT,
     photos_json      TEXT NOT NULL DEFAULT '[]',
     status           TEXT NOT NULL DEFAULT 'new',
     admin_notes      TEXT NOT NULL DEFAULT '',
@@ -186,3 +188,44 @@ CREATE TABLE IF NOT EXISTS rate_limits (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits(bucket, ip, created_at);
+
+CREATE TABLE IF NOT EXISTS customers (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    phone      TEXT NOT NULL DEFAULT '',
+    email      TEXT NOT NULL DEFAULT '',
+    address    TEXT NOT NULL DEFAULT '',
+    postcode   TEXT NOT NULL DEFAULT '',
+    notes      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+
+CREATE TABLE IF NOT EXISTS job_photos (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id  INTEGER,
+    quote_id    INTEGER,
+    phase       TEXT NOT NULL DEFAULT 'before',
+    filename    TEXT NOT NULL,
+    thumb_file  TEXT NOT NULL DEFAULT '',
+    caption     TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+    FOREIGN KEY (quote_id)   REFERENCES quotes(id)   ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_job_photos_booking ON job_photos(booking_id, phase);
+CREATE INDEX IF NOT EXISTS idx_job_photos_quote   ON job_photos(quote_id, phase);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state      TEXT PRIMARY KEY,
+    is_app     INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_login_tokens (
+    token      TEXT PRIMARY KEY,
+    admin_id   INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
+);

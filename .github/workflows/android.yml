@@ -1,0 +1,54 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK build tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: Build & sign APK
+        run: |
+          chmod +x android/build-apk.sh
+          ANDROID_HOME="$ANDROID_SDK_ROOT" bash android/build-apk.sh
+
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose JohnKildunnePlastering.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JohnKildunnePlastering-apk
+          path: JohnKildunnePlastering.apk
+
+      - name: Publish to android-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete android-latest --yes || true
+          gh release create android-latest JohnKildunnePlastering.apk \
+            --latest \
+            --title "John Kildunne Plastering Android App" \
+            --notes "Latest signed Android APK for John Kildunne Plastering admin portal (Google Sign-In, Phone Contacts, Before/After Job Photos, Numbered Invoices with Bank Details, WhatsApp PDF sharing)."

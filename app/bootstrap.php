@@ -86,11 +86,87 @@ function run_migrations(PDO $pdo): void
         'work_date'     => "TEXT NOT NULL DEFAULT ''",
         'work_end_date' => "TEXT NOT NULL DEFAULT ''",
         'quoted_amount' => "REAL NOT NULL DEFAULT 0",
+        'customer_id'   => "INTEGER",
+        'completed_at'  => "TEXT",
     ]);
     $ensureCols('quotes', [
         'work_date'     => "TEXT NOT NULL DEFAULT ''",
         'work_end_date' => "TEXT NOT NULL DEFAULT ''",
     ]);
+}
+
+function upsert_customer(string $name, string $phone = '', string $email = '', string $address = '', string $postcode = ''): ?int
+{
+    $name = trim($name);
+    if ($name === '') return null;
+    $phone = trim($phone);
+    $email = trim($email);
+    $address = trim($address);
+    $postcode = strtoupper(trim($postcode));
+    $normPhone = preg_replace('/\D/', '', $phone) ?? '';
+    $normEmail = strtolower($email);
+
+    $existing = null;
+    if ($normEmail !== '') {
+        $existing = q('SELECT * FROM customers WHERE LOWER(email) = ? LIMIT 1', [$normEmail])->fetch() ?: null;
+    }
+    if (!$existing && strlen($normPhone) >= 7) {
+        foreach (q("SELECT * FROM customers WHERE phone != ''")->fetchAll() as $row) {
+            if ((preg_replace('/\D/', '', (string)$row['phone']) ?? '') === $normPhone) {
+                $existing = $row;
+                break;
+            }
+        }
+    }
+    if (!$existing && $normEmail === '' && $normPhone === '') {
+        $existing = q('SELECT * FROM customers WHERE LOWER(name) = ? LIMIT 1', [strtolower($name)])->fetch() ?: null;
+    }
+
+    $now = date('c');
+    if ($existing) {
+        $newPhone = $existing['phone'] !== '' ? $existing['phone'] : $phone;
+        $newEmail = $existing['email'] !== '' ? $existing['email'] : $email;
+        $newAddr  = $existing['address'] !== '' ? $existing['address'] : $address;
+        $newPost  = $existing['postcode'] !== '' ? $existing['postcode'] : $postcode;
+        if ($newPhone !== $existing['phone'] || $newEmail !== $existing['email'] || $newAddr !== $existing['address'] || $newPost !== $existing['postcode']) {
+            q('UPDATE customers SET phone = ?, email = ?, address = ?, postcode = ?, updated_at = ? WHERE id = ?',
+              [$newPhone, $newEmail, $newAddr, $newPost, $now, $existing['id']]);
+        }
+        return (int)$existing['id'];
+    }
+
+    q(
+        'INSERT INTO customers (name, phone, email, address, postcode, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [$name, $phone, $email, $address, $postcode, '', $now, $now]
+    );
+    return (int)db()->lastInsertId();
+}
+
+function get_job_photos(?int $bookingId, ?int $quoteId = null, ?string $phase = null): array
+{
+    $conds = [];
+    $params = [];
+    if ($bookingId) {
+        $conds[] = 'booking_id = ?';
+        $params[] = $bookingId;
+    }
+    if ($quoteId) {
+        $conds[] = 'quote_id = ?';
+        $params[] = $quoteId;
+    }
+    if (empty($conds)) return [];
+    $sql = 'SELECT * FROM job_photos WHERE (' . implode(' OR ', $conds) . ')';
+    if ($phase !== null) {
+        $sql .= ' AND phase = ?';
+        $params[] = $phase;
+    }
+    $sql .= ' ORDER BY id ASC';
+    $rows = q($sql, $params)->fetchAll();
+    foreach ($rows as &$r) {
+        $r['url'] = '/uploads/jobs/' . $r['filename'];
+        $r['thumb_url'] = '/uploads/jobs/' . ($r['thumb_file'] ?: $r['filename']);
+    }
+    return $rows;
 }
 
 function q(string $sql, array $params = []): PDOStatement

@@ -683,3 +683,178 @@ table.data td.num, table.data th.num { text-align: right; white-space: nowrap; }
   .cal-agenda-head { flex-direction: column; align-items: flex-start; }
   .copy-row { flex-direction: column; align-items: stretch; }
 }
+
+/* Job Before / After Photos */
+.jphotos-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--plaster-200);
+}
+.jphoto-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.jphoto-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.jphoto-head strong {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-700);
+}
+.jphoto-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.jphoto-tile {
+  position: relative;
+  width: 82px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--plaster-200);
+  background: var(--plaster-100);
+}
+.jphoto-tile img {
+  display: block;
+  width: 82px;
+  height: 74px;
+  object-fit: cover;
+}
+.jphoto-actions {
+  display: flex;
+  gap: 2px;
+  background: rgba(2, 35, 18, 0.88);
+  padding: 2px;
+  justify-content: center;
+}
+.mini-btn {
+  border: none;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  background: var(--gold-500);
+  color: var(--green-950);
+  line-height: 1.3;
+  flex: 1;
+}
+.mini-btn.danger {
+  background: var(--danger);
+  color: #fff;
+  flex: 0 0 auto;
+  padding-inline: 5px;
+}
+
+/* Customers picker & badges */
+.picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--plaster-50);
+  border: 1px solid var(--plaster-200);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+}
+.cust-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* Inline Bank Details Box inside Invoice modal */
+.inline-bank-box {
+  background: var(--green-100);
+  border: 1.5px solid var(--green-700);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin: 12px 0;
+}
+.inline-bank-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inline-bank-head strong {
+  font-size: 0.86rem;
+  color: var(--green-950);
+}
+.inline-bank-summary {
+  font-size: 0.82rem;
+  color: var(--ink-700);
+  margin-top: 4px;
+}
+.inline-bank-fields {
+  margin-top: 10px;
+}
+
+/* Before photos preview inside Quote modal */
+.doc-before-box {
+  background: var(--plaster-50);
+  border: 1px solid var(--plaster-200);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-top: 12px;
+}
+.doc-before-box strong {
+  font-size: 0.86rem;
+  color: var(--green-950);
+  display: block;
+  margin-bottom: 6px;
+}
+
+/* Android APK download card */
+.apk-card {
+  background: linear-gradient(135deg, var(--green-950) 0%, var(--green-800) 100%);
+  color: #f4efe6;
+  border: 2px solid var(--gold-500);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.apk-card h2 {
+  color: #fff;
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+}
+.apk-card p {
+  margin: 0;
+  color: #e4dccd;
+  font-size: 0.88rem;
+  max-width: 560px;
+}
+.apk-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .picker-bar { flex-direction: column; align-items: stretch; }
+  .jphoto-tile, .jphoto-tile img { width: 74px; }
+  .jphoto-tile img { height: 68px; }
+  .apk-card { padding: 16px 14px; }
+  .apk-card-actions { width: 100%; }
+  .apk-card-actions .btn { width: 100%; }
+}
+

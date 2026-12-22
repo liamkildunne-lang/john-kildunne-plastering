@@ -27,10 +27,10 @@ fi
 
 echo "==> Permissions for database and uploads"
 git config --global --add safe.directory "$SITE" || true
-mkdir -p "$SITE/data" "$SITE/public/uploads/gallery" "$SITE/public/uploads/bookings"
+mkdir -p "$SITE/data" "$SITE/public/uploads/gallery" "$SITE/public/uploads/bookings" "$SITE/public/uploads/jobs"
 chown -R www-data:www-data "$SITE/data" "$SITE/public/uploads"
 chmod 770 "$SITE/data"
-chmod 775 "$SITE/public/uploads" "$SITE/public/uploads/gallery" "$SITE/public/uploads/bookings"
+chmod 775 "$SITE/public/uploads" "$SITE/public/uploads/gallery" "$SITE/public/uploads/bookings" "$SITE/public/uploads/jobs"
 # Starter sample gallery images live in public/assets/gallery/ so admin can delete them if desired
 chmod 775 "$SITE/public/assets/gallery"
 

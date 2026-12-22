@@ -79,6 +79,20 @@ So John can log into `/admin/` with one tap using `Johnkildunne@gmail.com`:
 
 ---
 
+## 5c. Install John's Android App (APK)
+The dedicated Android app (`JohnKildunnePlastering.apk`, built from `android/`) gives John a one-tap phone app for bookings, calendar, customers, before/after job photos, and sending numbered invoices with his bank details straight to WhatsApp or email:
+1. On John's Android phone, download the latest APK either directly from:
+   `https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk`
+   or by opening `/admin/` → **Settings** → **Download Android APK**.
+2. Tap the downloaded `JohnKildunnePlastering.apk` file. If Android asks, tap **Settings** → turn on **Allow from this source** ("Install unknown apps") once, then tap **Install**.
+3. Open **John Kildunne** from the home screen and tap **Sign in with Google** (`Johnkildunne@gmail.com` only — opens Chrome for secure Google login and automatically returns to the app via `jkpadmin://auth`).
+4. When prompted, tap **Allow** for:
+   - **Contacts** — lets John tap **Phone Contacts** to pull customer names, phone numbers, emails, and addresses straight from his phone.
+   - **Camera** — lets John snap **Before** photos for quotes and **After** photos when closing off finished jobs.
+5. Future updates pushed to `android/` automatically rebuild and update the `android-latest` GitHub Release via `.github/workflows/android.yml`.
+
+---
+
 ## 6. Google Search Console & Local SEO Checklist
 The site already includes `HomeAndConstructionBusiness` + `FAQPage` JSON-LD schema, Thelwall/Warrington geo meta tags, OpenGraph card (`og-card.jpg`), `robots.txt`, and dynamic `sitemap.xml`.
 

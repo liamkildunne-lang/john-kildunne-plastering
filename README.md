@@ -5,11 +5,13 @@ Production website, online quote booking system, and tradesman admin portal (quo
 ## Highlights
 - **Heritage Green & Celtic Gold branding** matched directly to John's circular logo badge.
 - **Online Quote Booking**: Customers choose their service, room scope, preferred visit date/time, and can attach up to 4 photos directly from their phone.
-- **Admin Portal (`/admin/`)**: Mobile-friendly PWA ("Add to Home Screen") with **Sign in with Google** (OAuth 2.0) and email/password login:
+- **Android App (`android/`) & Admin Portal (`/admin/`)**: Dedicated signed Android APK (`JohnKildunnePlastering.apk`, published via GitHub Actions) plus mobile-friendly web portal with **Sign in with Google** (OAuth 2.0, strict John-only allowlist; external Chrome handoff `jkpadmin://auth` in the app):
   - **Work Calendar**: interactive monthly & day agenda view showing scheduled jobs, quote visits, multi-day job spans, and **how much money is quoted for each day** & month
+  - **Customers Directory**: searchable contact book with job/quote/invoice counts, outstanding balance, WhatsApp links, and a **Phone Contacts** import button in the Android app
+  - **Before & After Job Photos + Close Off Job**: attach before photos on quotes, snap/upload after photos when finishing jobs, optionally publish finished photos straight to the website Work Gallery, and close off jobs/mark linked invoices paid in one step
   - Quote requests & visits pipeline (one-tap Call, WhatsApp, Google Maps Directions, confirm visit email)
-  - Quote builder with built-in **Room m² Calculator**, UK plastering price list, direct **branded A4 PDF download** & **WhatsApp share** (attaches PDF on phones!), online customer quote acceptance (`/view.php?type=quote&token=...`), and 1-click conversion to invoice
-  - Invoicing with auto-numbering (`INV-1001`), bank transfer details, Email & WhatsApp sending, direct PDF download & printable A4 view, **Record Paid** (full or part payment), and CSV accountant export
+  - Quote builder with built-in **Room m² Calculator**, UK plastering price list, direct **branded A4 PDF download** & **Share PDF** (attaches PDF straight into WhatsApp on Android!), online customer quote acceptance (`/view.php?type=quote&token=...`), and 1-click conversion to invoice
+  - Invoicing with **editable or auto invoice numbers** (`INV-1001`), **inline bank transfer details** right inside the invoice form, Email & WhatsApp PDF sharing, direct PDF download & printable A4 view, **Record Paid** (full or part payment), and CSV accountant export
   - **Gallery Photo Manager**: Upload work photos, sync from Google Business Profile via the official Google Places API, hide/show, or permanently **delete** any photo you don't want on the site
   - **Google Reviews Manager**: Sync reviews via Places API or paste/edit reviews manually
 - **Local SEO**: `HomeAndConstructionBusiness` & `FAQPage` JSON-LD structured data for Thelwall (WA4), Warrington, Lymm, Stockton Heath & Cheshire, OpenGraph share card, `robots.txt`, dynamic `/sitemap.xml`, and Google Search Console verification tag support.

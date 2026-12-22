@@ -11,6 +11,16 @@ public/uploads/bookings/*
 !public/uploads/bookings/.gitkeep
 public/uploads/gallery/*
 !public/uploads/gallery/.gitkeep
+public/uploads/jobs/*
+!public/uploads/jobs/.gitkeep
+
+# Android build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.apk.idsig
 
 # OS / Editor
 .DS_Store

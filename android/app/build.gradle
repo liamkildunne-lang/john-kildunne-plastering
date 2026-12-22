@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'uk.co.johnkildunneplastering.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "uk.co.johnkildunneplastering.app"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../keystore/release.jks")
+            storePassword System.getenv("JKP_STORE_PASSWORD") ?: "jkp-plastering-2026"
+            keyAlias "jkp"
+            keyPassword System.getenv("JKP_KEY_PASSWORD") ?: "jkp-plastering-2026"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
