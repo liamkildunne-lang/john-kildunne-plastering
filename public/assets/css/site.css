@@ -39,7 +39,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; font-size: 16px; }
+html { scroll-behavior: smooth; font-size: 16px; overflow-x: clip; }
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -47,6 +47,7 @@ body {
   background: var(--plaster-50);
   line-height: 1.62;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 img { max-width: 100%; height: auto; display: block; }
 a { color: var(--green-900); }
@@ -64,7 +65,7 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
   width: 100%;
   max-width: var(--container);
   margin: 0 auto;
-  padding: 0 22px;
+  padding-inline: 22px;
 }
 
 .sr-only {
@@ -84,7 +85,7 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 8px 0;
+  padding-block: 8px;
   flex-wrap: wrap;
 }
 .topbar a {
@@ -234,7 +235,7 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
   grid-template-columns: 1.15fr 0.85fr;
   gap: 44px;
   align-items: center;
-  padding: 66px 0 72px;
+  padding-block: 66px 72px;
 }
 .hero-eyebrow {
   color: var(--gold-400);
@@ -322,7 +323,7 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 20px;
-  padding: 26px 0;
+  padding-block: 26px;
 }
 .trust-item {
   display: flex;
@@ -1062,7 +1063,7 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
   }
   .nav-toggle { display: inline-flex; }
   .header-actions .call-btn { display: none; }
-  .hero-inner { grid-template-columns: 1fr; padding: 48px 0 64px; gap: 36px; }
+  .hero-inner { grid-template-columns: 1fr; padding-block: 42px 54px; gap: 36px; }
   .hero-crest { width: 92px; height: 92px; bottom: -16px; left: 10px; }
   .trust-grid { grid-template-columns: repeat(2, 1fr); }
   .services-grid { grid-template-columns: repeat(2, 1fr); }
@@ -1073,14 +1074,64 @@ p { margin: 0 0 1rem; color: var(--ink-700); }
 }
 
 @media (max-width: 640px) {
-  body { padding-bottom: 68px; }
+  body { padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+  .container { padding-inline: 20px; }
   .topbar { display: none; }
+
+  /* Crisp single-row mobile header (sticky bottom bar holds Call & Free Quote) */
+  .header-inner { min-height: 64px; gap: 10px; }
+  .brand { gap: 10px; min-width: 0; }
+  .brand img { width: 42px; height: 42px; }
+  .brand-text strong { font-size: 1.02rem; white-space: nowrap; }
+  .brand-text span { font-size: 0.68rem; letter-spacing: 0.06em; white-space: nowrap; }
+  .header-actions .btn-primary { display: none; }
+  .nav-toggle {
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .nav-links.open { top: 64px; padding-inline: 20px; }
+
+  /* Comfortable mobile hero spacing & stacked CTAs */
+  .hero-inner { padding-block: 30px 44px; gap: 28px; }
+  .hero-eyebrow { font-size: 0.74rem; letter-spacing: 0.1em; margin-bottom: 10px; }
+  .hero h1 { font-size: clamp(1.85rem, 7.6vw, 2.3rem); line-height: 1.12; margin-bottom: 14px; }
+  .hero-lead { font-size: 0.98rem; line-height: 1.58; margin-bottom: 22px; }
+  .hero-ctas { flex-direction: column; gap: 10px; margin-bottom: 20px; }
+  .hero-ctas .btn { width: 100%; }
+  .hero-rating-link {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+    flex-wrap: wrap;
+    font-size: 0.86rem;
+    padding: 10px 14px;
+  }
+  .hero-crest { width: 78px; height: 78px; bottom: 10px; left: 10px; }
+
+  .btn { white-space: normal; text-align: center; }
   .trust-grid, .services-grid, .gallery-grid, .about-highlights, .form-grid, .doc-meta-grid { grid-template-columns: 1fr; }
-  .section { padding: 54px 0; }
+  .section { padding-block: 48px; }
+  .section-head { margin-bottom: 28px; }
+  .service-card, .review-card, .booking-info { padding: 22px 18px; }
+  .about-badge-panel { padding: 28px 20px; }
+  .about-badge-panel img { width: 150px; height: 150px; }
+  .reviews-actions { flex-direction: column; }
+  .reviews-actions .btn { width: 100%; }
   .booking-form-card { padding: 24px 18px; }
-  .mobile-bar { display: flex; }
-  .doc-header, .doc-body { padding: 22px 18px; }
+  .field input, .field select, .field textarea { font-size: 16px; }
+
+  .mobile-bar {
+    display: flex;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .doc-header, .doc-body { padding: 22px 16px; }
   .doc-badge { text-align: left; }
+  .doc-meta-grid > div { text-align: left !important; }
+  .doc-table th, .doc-table td { padding: 9px 6px; font-size: 0.84rem; }
 }
 
 @media print {

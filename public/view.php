@@ -32,7 +32,7 @@ if (!$doc) {
     http_response_code(404);
     ?>
     <!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Document Not Found | <?= h($biz) ?></title><link rel="stylesheet" href="/assets/css/site.css?v=1"></head>
+    <title>Document Not Found | <?= h($biz) ?></title><link rel="stylesheet" href="/assets/css/site.css?v=2"></head>
     <body class="doc-page"><div class="doc-sheet" style="padding:48px;text-align:center">
     <h1>Document Not Found</h1><p>This link may have expired or been mistyped. Call John on <a href="tel:<?= h(clean_phone($phone)) ?>"><?= h($phone) ?></a> for a fresh copy.</p>
     <a href="/" class="btn btn-green">Back to Homepage</a></div></body></html>
@@ -68,7 +68,7 @@ $statusLabel = [
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/site.css?v=1">
+    <link rel="stylesheet" href="/assets/css/site.css?v=2">
 </head>
 <body class="doc-page">
     <div class="doc-toolbar no-print">
