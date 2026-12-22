@@ -73,9 +73,10 @@ $statusLabel = [
 <body class="doc-page">
     <div class="doc-toolbar no-print">
         <a href="/" class="btn btn-outline btn-sm">&larr; <?= h($biz) ?></a>
-        <div style="display:flex;gap:10px;align-items:center">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             <span class="status-chip <?= h($status) ?>"><?= h($statusLabel) ?></span>
-            <button type="button" class="btn btn-green btn-sm" id="print-btn">Print / Save PDF</button>
+            <a href="/api/pdf?type=<?= h($type) ?>&amp;token=<?= urlencode($token) ?>" class="btn btn-primary btn-sm" download>Download PDF</a>
+            <button type="button" class="btn btn-green btn-sm" id="print-btn">Print</button>
         </div>
     </div>
 
@@ -109,6 +110,9 @@ $statusLabel = [
                     <div><strong>Issued:</strong> <?= h($doc['issue_date']) ?></div>
                     <?php if ($type === 'quote'): ?>
                         <div><strong>Valid Until:</strong> <?= h($doc['valid_until']) ?></div>
+                        <?php if (!empty($doc['work_date'])): ?>
+                            <div><strong>Scheduled Work:</strong> <?= h($doc['work_date']) ?><?= (!empty($doc['work_end_date']) && $doc['work_end_date'] !== $doc['work_date']) ? ' to ' . h($doc['work_end_date']) : '' ?></div>
+                        <?php endif; ?>
                     <?php else: ?>
                         <div><strong>Due Date:</strong> <?= h($doc['due_date']) ?></div>
                     <?php endif; ?>

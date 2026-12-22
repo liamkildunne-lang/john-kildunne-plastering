@@ -46,6 +46,7 @@ function hydrate_quote(array $row): array
 {
     $row['items'] = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$row['id']])->fetchAll();
     $row['view_url'] = base_url() . '/view.php?type=quote&token=' . urlencode($row['token']);
+    $row['pdf_url'] = base_url() . '/api/pdf?type=quote&token=' . urlencode($row['token']);
     return $row;
 }
 
@@ -66,6 +67,7 @@ function hydrate_invoice(array $row): array
         $row['computed_status'] = $row['status'] === 'sent' ? 'unpaid' : 'draft';
     }
     $row['view_url'] = base_url() . '/view.php?type=invoice&token=' . urlencode($row['token']);
+    $row['pdf_url'] = base_url() . '/api/pdf?type=invoice&token=' . urlencode($row['token']);
     return $row;
 }
 
@@ -191,16 +193,89 @@ try {
         exit;
     }
 
-    // 4. Auth status / Setup / Login / Logout
+    // 3b. Direct A4 PDF download for Quotes & Invoices (accessible by unguessable token)
+    if ($route === 'pdf' && $method === 'GET') {
+        $type = ($_GET['type'] ?? '') === 'quote' ? 'quote' : 'invoice';
+        $token = trim((string)($_GET['token'] ?? ''));
+        if ($token === '') json_out(['error' => 'Missing document token.'], 400);
+
+        $payments = [];
+        if ($type === 'quote') {
+            $doc = q('SELECT * FROM quotes WHERE token = ?', [$token])->fetch();
+            if (!$doc) json_out(['error' => 'Quote not found.'], 404);
+            $items = q('SELECT * FROM quote_items WHERE quote_id = ? ORDER BY sort_order, id', [$doc['id']])->fetchAll();
+            $docNum = $doc['quote_number'];
+        } else {
+            $doc = q('SELECT * FROM invoices WHERE token = ?', [$token])->fetch();
+            if (!$doc) json_out(['error' => 'Invoice not found.'], 404);
+            $items = q('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id', [$doc['id']])->fetchAll();
+            $payments = q('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY paid_date DESC, id DESC', [$doc['id']])->fetchAll();
+            $docNum = $doc['invoice_number'];
+        }
+
+        $pdfBytes = render_document_pdf($type, $doc, $items, $payments, all_settings());
+        $slugName = trim((string)preg_replace('/[^A-Za-z0-9]+/', '-', (string)$doc['customer_name']), '-');
+        $fileName = ucfirst($type) . '-' . $docNum . ($slugName !== '' ? "-$slugName" : '') . '.pdf';
+        $disp = !empty($_GET['inline']) ? 'inline' : 'attachment';
+
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: ' . $disp . '; filename="' . $fileName . '"');
+        header('Content-Length: ' . strlen($pdfBytes));
+        header('Cache-Control: private, no-store');
+        echo $pdfBytes;
+        exit;
+    }
+
+    // 4. Auth status / Setup / Login / Google OAuth / Logout
     if ($route === 'auth/status' && $method === 'GET') {
         $admin = current_admin();
+        $g = google_oauth_config();
         json_out([
             'has_admin' => has_admin(),
             'authenticated' => $admin !== null,
             'admin' => $admin,
             'csrf' => csrf_token(),
             'default_email' => get_setting('email', 'Johnkildunne@gmail.com'),
+            'google_oauth_enabled' => $g['enabled'],
+            'google_redirect_uri' => $g['redirect_uri'],
         ]);
+    }
+
+    if ($route === 'auth/google' && $method === 'GET') {
+        $g = google_oauth_config();
+        if (!$g['enabled']) {
+            header('Location: /admin/?auth_error=not_configured', true, 302);
+            exit;
+        }
+        header('Location: ' . google_oauth_authorize_url(), true, 302);
+        exit;
+    }
+
+    if ($route === 'auth/google/callback' && $method === 'GET') {
+        if (!empty($_GET['error'])) {
+            header('Location: /admin/?auth_error=cancelled', true, 302);
+            exit;
+        }
+        $code = trim((string)($_GET['code'] ?? ''));
+        $state = trim((string)($_GET['state'] ?? ''));
+        try {
+            google_oauth_handle_callback($code, $state);
+            header('Location: /admin/', true, 302);
+            exit;
+        } catch (Throwable $e) {
+            $msg = $e->getMessage();
+            if ($msg === 'invalid_state') {
+                $err = 'invalid_state';
+            } elseif (str_starts_with($msg, 'not_authorized:')) {
+                $err = 'not_authorized';
+            } elseif ($msg === 'not_configured') {
+                $err = 'not_configured';
+            } else {
+                $err = 'oauth_failed';
+            }
+            header('Location: /admin/?auth_error=' . $err, true, 302);
+            exit;
+        }
     }
 
     if ($route === 'auth/setup' && $method === 'POST') {
@@ -309,6 +384,175 @@ try {
             ]);
         }
 
+        // Work Calendar & Daily Quoted Money
+        if ($route === 'admin/calendar' && $method === 'GET') {
+            $month = trim((string)($_GET['month'] ?? date('Y-m')));
+            if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+                $month = date('Y-m');
+            }
+            $firstDay = $month . '-01';
+            $dtFirst = new DateTimeImmutable($firstDay);
+            $lastDay = $dtFirst->format('Y-m-t');
+            $daysInMonth = (int)$dtFirst->format('t');
+
+            $days = [];
+            for ($d = 1; $d <= $daysInMonth; $d++) {
+                $iso = sprintf('%s-%02d', $month, $d);
+                $days[$iso] = ['date' => $iso, 'quoted_total' => 0.0, 'confirmed_total' => 0.0, 'work_count' => 0, 'visit_count' => 0, 'events' => []];
+            }
+
+            $confirmedStatuses = ['accepted', 'booked', 'completed', 'invoiced', 'paid'];
+            $addSpan = function (string $startIso, string $endIso, array $ev) use (&$days, $firstDay, $lastDay, $confirmedStatuses): void {
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $startIso)) return;
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $endIso) || $endIso < $startIso) $endIso = $startIso;
+                $sDt = new DateTimeImmutable($startIso);
+                $eDt = new DateTimeImmutable($endIso);
+                $span = min(31, (int)$sDt->diff($eDt)->days + 1);
+                $fullAmt = (float)($ev['full_amount'] ?? 0);
+                $dailyAmt = $span > 0 ? round($fullAmt / $span, 2) : 0.0;
+                $isConfirmed = in_array((string)($ev['status'] ?? ''), $confirmedStatuses, true);
+
+                for ($i = 0; $i < $span; $i++) {
+                    $cur = $sDt->modify("+$i days")->format('Y-m-d');
+                    if ($cur < $firstDay || $cur > $lastDay || !isset($days[$cur])) continue;
+                    $item = $ev;
+                    $item['day_index'] = $i + 1;
+                    $item['days_span'] = $span;
+                    $item['daily_amount'] = $dailyAmt;
+                    $item['is_confirmed'] = $isConfirmed;
+                    $days[$cur]['events'][] = $item;
+                    $days[$cur]['work_count']++;
+                    $days[$cur]['quoted_total'] = round($days[$cur]['quoted_total'] + $dailyAmt, 2);
+                    if ($isConfirmed) {
+                        $days[$cur]['confirmed_total'] = round($days[$cur]['confirmed_total'] + $dailyAmt, 2);
+                    }
+                }
+            };
+
+            // 1. Quotes with scheduled work dates overlapping this month
+            $scheduledBookingIds = [];
+            $qRows = q(
+                "SELECT * FROM quotes WHERE work_date != '' AND work_date <= ? AND COALESCE(NULLIF(work_end_date,''), work_date) >= ? ORDER BY work_date, id",
+                [$lastDay, $firstDay]
+            )->fetchAll();
+            foreach ($qRows as $qr) {
+                if (!empty($qr['booking_id'])) {
+                    $scheduledBookingIds[(int)$qr['booking_id']] = true;
+                }
+                $addSpan((string)$qr['work_date'], (string)($qr['work_end_date'] ?: $qr['work_date']), [
+                    'kind'           => 'work',
+                    'source'         => 'quote',
+                    'quote_id'       => (int)$qr['id'],
+                    'booking_id'     => $qr['booking_id'] ? (int)$qr['booking_id'] : null,
+                    'ref'            => $qr['quote_number'],
+                    'customer_name'  => $qr['customer_name'],
+                    'customer_phone' => $qr['customer_phone'],
+                    'customer_addr'  => $qr['customer_addr'],
+                    'job_title'      => $qr['job_title'],
+                    'status'         => $qr['status'],
+                    'work_date'      => $qr['work_date'],
+                    'work_end_date'  => $qr['work_end_date'] ?: $qr['work_date'],
+                    'full_amount'    => (float)$qr['total'],
+                    'view_url'       => base_url() . '/view.php?type=quote&token=' . urlencode($qr['token']),
+                    'pdf_url'        => base_url() . '/api/pdf?type=quote&token=' . urlencode($qr['token']),
+                ]);
+            }
+
+            // 2. Bookings with work dates (not already represented by a scheduled linked quote) or quote visits
+            $bRows = q("SELECT * FROM bookings WHERE status != 'archived' ORDER BY id")->fetchAll();
+            $latestQuoteByBooking = [];
+            foreach (q('SELECT id, booking_id, total, token, quote_number, status FROM quotes WHERE booking_id IS NOT NULL ORDER BY id DESC')->fetchAll() as $lq) {
+                $bid = (int)$lq['booking_id'];
+                if (!isset($latestQuoteByBooking[$bid])) $latestQuoteByBooking[$bid] = $lq;
+            }
+
+            foreach ($bRows as $b) {
+                $bid = (int)$b['id'];
+                $lq = $latestQuoteByBooking[$bid] ?? null;
+                $amount = (float)($b['quoted_amount'] ?? 0);
+                if ($amount <= 0 && $lq) {
+                    $amount = (float)$lq['total'];
+                }
+
+                // Work event from booking directly if no linked quote already holds a work_date
+                if (!empty($b['work_date']) && !isset($scheduledBookingIds[$bid])) {
+                    $end = !empty($b['work_end_date']) ? (string)$b['work_end_date'] : (string)$b['work_date'];
+                    if ($b['work_date'] <= $lastDay && $end >= $firstDay) {
+                        $addSpan((string)$b['work_date'], $end, [
+                            'kind'           => 'work',
+                            'source'         => 'booking',
+                            'quote_id'       => $lq ? (int)$lq['id'] : null,
+                            'booking_id'     => $bid,
+                            'ref'            => $b['ref'],
+                            'customer_name'  => $b['customer_name'],
+                            'customer_phone' => $b['phone'],
+                            'customer_addr'  => trim($b['address'] . ' ' . $b['postcode']),
+                            'job_title'      => $b['service_type'],
+                            'status'         => $b['status'],
+                            'work_date'      => $b['work_date'],
+                            'work_end_date'  => $end,
+                            'full_amount'    => $amount,
+                            'view_url'       => $lq ? base_url() . '/view.php?type=quote&token=' . urlencode($lq['token']) : '',
+                            'pdf_url'        => $lq ? base_url() . '/api/pdf?type=quote&token=' . urlencode($lq['token']) : '',
+                        ]);
+                    }
+                }
+
+                // Quote visit event (confirmed visit_date, or requested preferred_date for new/visit_booked)
+                $visitIso = '';
+                $confirmedVisit = false;
+                if (!empty($b['visit_date'])) {
+                    $visitIso = (string)$b['visit_date'];
+                    $confirmedVisit = true;
+                } elseif (!empty($b['preferred_date']) && in_array($b['status'], ['new', 'visit_booked'], true)) {
+                    $visitIso = (string)$b['preferred_date'];
+                    $confirmedVisit = ($b['status'] === 'visit_booked');
+                }
+                if ($visitIso !== '' && isset($days[$visitIso])) {
+                    $days[$visitIso]['events'][] = [
+                        'kind'            => 'visit',
+                        'confirmed'       => $confirmedVisit,
+                        'booking_id'      => $bid,
+                        'ref'             => $b['ref'],
+                        'customer_name'   => $b['customer_name'],
+                        'customer_phone'  => $b['phone'],
+                        'customer_addr'   => trim($b['address'] . ' ' . $b['postcode']),
+                        'service_type'    => $b['service_type'],
+                        'preferred_slot'  => $b['preferred_slot'],
+                        'confirmed_visit' => $b['confirmed_visit'],
+                        'status'          => $b['status'],
+                        'quoted_amount'   => $amount,
+                        'daily_amount'    => 0.0,
+                        'full_amount'     => $amount,
+                    ];
+                    $days[$visitIso]['visit_count']++;
+                }
+            }
+
+            $monthQuoted = 0.0;
+            $monthConfirmed = 0.0;
+            $workDays = 0;
+            $visitTotal = 0;
+            foreach ($days as $day) {
+                $monthQuoted += $day['quoted_total'];
+                $monthConfirmed += $day['confirmed_total'];
+                if ($day['work_count'] > 0) $workDays++;
+                $visitTotal += $day['visit_count'];
+            }
+
+            json_out([
+                'month'                 => $month,
+                'first_day'             => $firstDay,
+                'last_day'              => $lastDay,
+                'days_in_month'         => $daysInMonth,
+                'month_quoted_total'    => round($monthQuoted, 2),
+                'month_confirmed_total' => round($monthConfirmed, 2),
+                'work_days_count'       => $workDays,
+                'visit_count'           => $visitTotal,
+                'days'                  => $days,
+            ]);
+        }
+
         // Bookings CRUD
         if ($route === 'admin/bookings' && $method === 'GET') {
             $status = trim((string)($_GET['status'] ?? ''));
@@ -330,9 +574,14 @@ try {
             if ($name === '') json_out(['error' => 'Customer name is required.'], 422);
             $ref = next_ref('booking_prefix', 'next_booking_num', 'JKP-');
             $now = date('c');
+            $workDate = trim((string)($in['work_date'] ?? ''));
+            $workEndDate = trim((string)($in['work_end_date'] ?? ''));
+            if ($workDate !== '' && ($workEndDate === '' || $workEndDate < $workDate)) $workEndDate = $workDate;
+            $visitDate = trim((string)($in['visit_date'] ?? ''));
+            $quotedAmt = max(0.0, round((float)($in['quoted_amount'] ?? 0), 2));
             q(
-                'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, confirmed_visit, status, admin_notes, source, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO bookings (ref, customer_name, phone, email, address, postcode, service_type, room_scope, description, preferred_date, preferred_slot, confirmed_visit, visit_date, work_date, work_end_date, quoted_amount, status, admin_notes, source, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 [
                     $ref,
                     $name,
@@ -343,10 +592,14 @@ try {
                     trim((string)($in['service_type'] ?? 'Skimming & Re-Skimming')),
                     trim((string)($in['room_scope'] ?? '')),
                     trim((string)($in['description'] ?? '')),
-                    trim((string)($in['preferred_date'] ?? '')),
+                    trim((string)($in['preferred_date'] ?? $visitDate)),
                     trim((string)($in['preferred_slot'] ?? 'Flexible')),
                     trim((string)($in['confirmed_visit'] ?? '')),
-                    trim((string)($in['status'] ?? 'new')),
+                    $visitDate,
+                    $workDate,
+                    $workEndDate,
+                    $quotedAmt,
+                    trim((string)($in['status'] ?? ($workDate !== '' ? 'booked' : ($visitDate !== '' ? 'visit_booked' : 'new')))),
                     trim((string)($in['admin_notes'] ?? '')),
                     'manual',
                     $now,
@@ -365,7 +618,16 @@ try {
                 $status = trim((string)($in['status'] ?? $booking['status']));
                 $notes = (string)($in['admin_notes'] ?? $booking['admin_notes']);
                 $visit = trim((string)($in['confirmed_visit'] ?? $booking['confirmed_visit']));
-                q('UPDATE bookings SET status = ?, admin_notes = ?, confirmed_visit = ?, updated_at = ? WHERE id = ?', [$status, $notes, $visit, date('c'), $id]);
+                $visitDate = array_key_exists('visit_date', $in) ? trim((string)$in['visit_date']) : (string)($booking['visit_date'] ?? '');
+                $workDate = array_key_exists('work_date', $in) ? trim((string)$in['work_date']) : (string)($booking['work_date'] ?? '');
+                $workEndDate = array_key_exists('work_end_date', $in) ? trim((string)$in['work_end_date']) : (string)($booking['work_end_date'] ?? '');
+                if ($workDate !== '' && ($workEndDate === '' || $workEndDate < $workDate)) $workEndDate = $workDate;
+                $quotedAmt = array_key_exists('quoted_amount', $in) ? max(0.0, round((float)$in['quoted_amount'], 2)) : (float)($booking['quoted_amount'] ?? 0);
+
+                q(
+                    'UPDATE bookings SET status = ?, admin_notes = ?, confirmed_visit = ?, visit_date = ?, work_date = ?, work_end_date = ?, quoted_amount = ?, updated_at = ? WHERE id = ?',
+                    [$status, $notes, $visit, $visitDate, $workDate, $workEndDate, $quotedAmt, date('c'), $id]
+                );
 
                 $mailRes = null;
                 if (!empty($in['send_visit_email']) && $visit !== '' && filter_var($booking['email'], FILTER_VALIDATE_EMAIL)) {
@@ -406,17 +668,22 @@ try {
             $issue = trim((string)($in['issue_date'] ?? date('Y-m-d')));
             $validDays = (int)get_setting('quote_valid_days', '30');
             $validUntil = trim((string)($in['valid_until'] ?? date('Y-m-d', strtotime("+$validDays days"))));
+            $workDate = trim((string)($in['work_date'] ?? ''));
+            $workEndDate = trim((string)($in['work_end_date'] ?? ''));
+            if ($workDate !== '' && ($workEndDate === '' || $workEndDate < $workDate)) $workEndDate = $workDate;
             $id = !empty($in['id']) ? (int)$in['id'] : 0;
+            $bookingId = !empty($in['booking_id']) ? (int)$in['booking_id'] : null;
 
             if ($id > 0) {
                 $existing = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
                 if (!$existing) json_out(['error' => 'Quote not found.'], 404);
+                $bookingId = $bookingId ?: ($existing['booking_id'] ? (int)$existing['booking_id'] : null);
                 q(
-                    'UPDATE quotes SET customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, valid_until=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, terms=?, updated_at=? WHERE id=?',
+                    'UPDATE quotes SET customer_name=?, customer_email=?, customer_phone=?, customer_addr=?, job_title=?, issue_date=?, valid_until=?, work_date=?, work_end_date=?, subtotal=?, vat_rate=?, vat_amount=?, total=?, notes=?, terms=?, updated_at=? WHERE id=?',
                     [
                         $custName, trim((string)($in['customer_email'] ?? '')), trim((string)($in['customer_phone'] ?? '')),
                         trim((string)($in['customer_addr'] ?? '')), trim((string)($in['job_title'] ?? '')),
-                        $issue, $validUntil, $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
+                        $issue, $validUntil, $workDate, $workEndDate, $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
                         trim((string)($in['notes'] ?? '')), trim((string)($in['terms'] ?? get_setting('quote_terms'))), $now, $id,
                     ]
                 );
@@ -424,14 +691,13 @@ try {
             } else {
                 $num = next_ref('quote_prefix', 'next_quote_num', 'Q-');
                 $token = bin2hex(random_bytes(16));
-                $bookingId = !empty($in['booking_id']) ? (int)$in['booking_id'] : null;
                 q(
-                    'INSERT INTO quotes (quote_number, booking_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, valid_until, subtotal, vat_rate, vat_amount, total, notes, terms, status, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'INSERT INTO quotes (quote_number, booking_id, token, customer_name, customer_email, customer_phone, customer_addr, job_title, issue_date, valid_until, work_date, work_end_date, subtotal, vat_rate, vat_amount, total, notes, terms, status, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     [
                         $num, $bookingId, $token, $custName, trim((string)($in['customer_email'] ?? '')),
                         trim((string)($in['customer_phone'] ?? '')), trim((string)($in['customer_addr'] ?? '')),
-                        trim((string)($in['job_title'] ?? '')), $issue, $validUntil,
+                        trim((string)($in['job_title'] ?? '')), $issue, $validUntil, $workDate, $workEndDate,
                         $calc['subtotal'], $calc['vat_rate'], $calc['vat_amount'], $calc['total'],
                         trim((string)($in['notes'] ?? '')), trim((string)($in['terms'] ?? get_setting('quote_terms'))), 'draft', $now, $now,
                     ]
@@ -441,6 +707,14 @@ try {
             $itStmt = db()->prepare('INSERT INTO quote_items (quote_id, description, qty, unit, unit_rate, line_total, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($calc['items'] as $it) {
                 $itStmt->execute([$id, $it['description'], $it['qty'], $it['unit'], $it['unit_rate'], $it['line_total'], $it['sort_order']]);
+            }
+            // Keep linked booking's schedule & quoted total in sync with calendar
+            if ($bookingId) {
+                if ($workDate !== '') {
+                    q('UPDATE bookings SET work_date = ?, work_end_date = ?, quoted_amount = ?, updated_at = ? WHERE id = ?', [$workDate, $workEndDate, $calc['total'], $now, $bookingId]);
+                } else {
+                    q('UPDATE bookings SET quoted_amount = ?, updated_at = ? WHERE id = ?', [$calc['total'], $now, $bookingId]);
+                }
             }
             $quote = hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch());
             json_out(['ok' => true, 'quote' => $quote]);
@@ -786,14 +1060,20 @@ try {
             $s = all_settings();
             $hasSmtpPass = trim($s['smtp_pass'] ?? '') !== '';
             $hasGoogleKey = trim($s['google_api_key'] ?? '') !== '';
+            $g = google_oauth_config();
+            $hasGoogleOAuthSecret = trim($s['google_oauth_client_secret'] ?? '') !== '';
             $s['smtp_pass'] = '';
             $s['google_api_key'] = '';
+            $s['google_oauth_client_secret'] = '';
             $logPath = dirname((string)cfg('db_path', APP_ROOT . '/data/plastering.sqlite')) . '/mail.log';
             $mailLog = is_file($logPath) ? implode('', array_slice(file($logPath) ?: [], -25)) : '';
             json_out([
                 'settings' => $s,
                 'has_smtp_pass' => $hasSmtpPass,
                 'has_google_key' => $hasGoogleKey,
+                'has_google_oauth_secret' => $hasGoogleOAuthSecret,
+                'google_oauth_enabled' => $g['enabled'],
+                'google_redirect_uri' => $g['redirect_uri'],
                 'mail_log' => $mailLog,
                 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll(),
             ]);
@@ -809,7 +1089,7 @@ try {
                 'vat_registered', 'vat_number', 'vat_rate', 'bank_name', 'account_name',
                 'sort_code', 'account_number', 'payment_terms_days', 'quote_valid_days',
                 'quote_terms', 'invoice_notes', 'smtp_host', 'smtp_port', 'smtp_secure',
-                'smtp_user', 'smtp_from_name',
+                'smtp_user', 'smtp_from_name', 'google_oauth_client_id', 'google_allowed_emails',
             ];
             foreach ($allowed as $key) {
                 if (array_key_exists($key, $in)) {
@@ -822,6 +1102,9 @@ try {
             }
             if (!empty($in['google_api_key'])) {
                 set_setting('google_api_key', trim((string)$in['google_api_key']));
+            }
+            if (!empty($in['google_oauth_client_secret'])) {
+                set_setting('google_oauth_client_secret', trim((string)$in['google_oauth_client_secret']));
             }
             json_out(['ok' => true]);
         }
@@ -854,7 +1137,7 @@ try {
         if ($route === 'admin/backup' && $method === 'GET') {
             $data = [
                 'exported_at' => date('c'),
-                'settings' => array_diff_key(all_settings(), array_flip(['smtp_pass', 'google_api_key'])),
+                'settings' => array_diff_key(all_settings(), array_flip(['smtp_pass', 'google_api_key', 'google_oauth_client_secret'])),
                 'bookings' => q('SELECT * FROM bookings')->fetchAll(),
                 'quotes' => array_map('hydrate_quote', q('SELECT * FROM quotes')->fetchAll()),
                 'invoices' => array_map('hydrate_invoice', q('SELECT * FROM invoices')->fetchAll()),

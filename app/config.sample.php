@@ -30,4 +30,13 @@ return [
 
     // Where new quote booking alerts are sent.
     'notify_email' => 'Johnkildunne@gmail.com',
+
+    // Optional Google Sign-In for /admin/. Overridable inside Admin -> Settings -> Google Sign-In.
+    // Authorized Redirect URI to add in Google Cloud Console:
+    //   https://johnkildunneplastering.co.uk/api/auth/google/callback
+    'google_oauth' => [
+        'client_id'      => '',
+        'client_secret'  => '',
+        'allowed_emails' => ['Johnkildunne@gmail.com'],
+    ],
 ];

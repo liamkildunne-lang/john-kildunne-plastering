@@ -63,6 +63,22 @@ Google blocks automated scraping, so the admin portal includes an official **Goo
 
 ---
 
+## 5b. Enable "Sign in with Google" on `/admin/`
+So John can log into `/admin/` with one tap using `Johnkildunne@gmail.com`:
+1. Open [Google Cloud Console](https://console.cloud.google.com/) (same project you use for the Places API key) → **APIs & Services → OAuth consent screen** → choose **External** (or Testing with `Johnkildunne@gmail.com` added as a test user, or Publish the app).
+2. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID** → Application type: **Web application**.
+3. Under **Authorized redirect URIs**, add:
+   ```text
+   https://johnkildunneplastering.co.uk/api/auth/google/callback
+   ```
+4. Copy the **Client ID** and **Client Secret**, then paste them into **`/admin/` → Settings & SEO → Google Sign-In (Admin Login)** and click **Save All Settings** — **OR** run this in the Hostinger terminal:
+   ```bash
+   bash /var/www/johnkildunneplastering.co.uk/deploy/set-google-auth.sh
+   ```
+5. Next time John visits `/admin/`, a **Sign in with Google** button appears at the top of the login card! Only emails listed in *Allowed Google Admin Emails* (default `Johnkildunne@gmail.com`) are allowed in.
+
+---
+
 ## 6. Google Search Console & Local SEO Checklist
 The site already includes `HomeAndConstructionBusiness` + `FAQPage` JSON-LD schema, Thelwall/Warrington geo meta tags, OpenGraph card (`og-card.jpg`), `robots.txt`, and dynamic `sitemap.xml`.
 

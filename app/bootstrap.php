@@ -63,8 +63,34 @@ function db(): PDO
         $pdo->exec($schema);
     }
 
+    run_migrations($pdo);
     seed_defaults($pdo, $isNew);
     return $pdo;
+}
+
+function run_migrations(PDO $pdo): void
+{
+    $ensureCols = function (string $table, array $cols) use ($pdo): void {
+        $existing = [];
+        foreach ($pdo->query("PRAGMA table_info($table)")->fetchAll() as $col) {
+            $existing[$col['name']] = true;
+        }
+        foreach ($cols as $name => $def) {
+            if (!isset($existing[$name])) {
+                $pdo->exec("ALTER TABLE $table ADD COLUMN $name $def");
+            }
+        }
+    };
+    $ensureCols('bookings', [
+        'visit_date'    => "TEXT NOT NULL DEFAULT ''",
+        'work_date'     => "TEXT NOT NULL DEFAULT ''",
+        'work_end_date' => "TEXT NOT NULL DEFAULT ''",
+        'quoted_amount' => "REAL NOT NULL DEFAULT 0",
+    ]);
+    $ensureCols('quotes', [
+        'work_date'     => "TEXT NOT NULL DEFAULT ''",
+        'work_end_date' => "TEXT NOT NULL DEFAULT ''",
+    ]);
 }
 
 function q(string $sql, array $params = []): PDOStatement
@@ -147,6 +173,9 @@ function seed_defaults(PDO $pdo, bool $isNew): void
         'smtp_user'           => '',
         'smtp_pass'           => '',
         'smtp_from_name'      => 'John Kildunne Plastering',
+        'google_oauth_client_id'     => '',
+        'google_oauth_client_secret' => '',
+        'google_allowed_emails'      => 'Johnkildunne@gmail.com',
     ];
 
     $ins = $pdo->prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
@@ -425,3 +454,5 @@ require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/templates.php';
 require_once __DIR__ . '/seo.php';
 require_once __DIR__ . '/google_sync.php';
+require_once __DIR__ . '/google_auth.php';
+require_once __DIR__ . '/pdf.php';
