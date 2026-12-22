@@ -1743,9 +1743,17 @@ try {
             json_out(['ok' => true, 'item' => $item, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()], 201);
         }
 
+        if (preg_match('#^admin/price-list/(\d+)/delete$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $existing = q('SELECT id FROM price_list WHERE id = ?', [$id])->fetch();
+            if (!$existing) json_out(['error' => 'Rate not found.'], 404);
+            q('DELETE FROM price_list WHERE id = ?', [$id]);
+            json_out(['ok' => true, 'deleted_id' => $id, 'price_list' => q('SELECT * FROM price_list ORDER BY sort_order, id')->fetchAll()]);
+        }
+
         if (preg_match('#^admin/price-list/(\d+)$#', $route, $m)) {
             $id = (int)$m[1];
-            if ($method === 'PUT' || $method === 'PATCH') {
+            if ($method === 'PUT' || $method === 'PATCH' || $method === 'POST') {
                 $existing = q('SELECT * FROM price_list WHERE id = ?', [$id])->fetch();
                 if (!$existing) json_out(['error' => 'Rate not found.'], 404);
                 $in = json_body();

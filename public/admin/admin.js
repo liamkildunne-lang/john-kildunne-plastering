@@ -21,6 +21,7 @@ const state = {
   quoteSearch: '',
   invoiceFilter: 'all',
   invoiceSearch: '',
+  ratesSearch: '',
   bookings: [],
   quotes: [],
   invoices: [],
@@ -210,7 +211,7 @@ function closeModal() { modalRoot.innerHTML = ''; }
 
 async function boot() {
   const hash = location.hash.replace('#', '');
-  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'reports', 'website', 'gallery', 'reviews', 'settings'].includes(hash)) {
+  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'rates', 'reports', 'website', 'gallery', 'reviews', 'settings'].includes(hash)) {
     state.tab = hash;
   }
   try {
@@ -416,6 +417,7 @@ const NAV_ITEMS = [
   { type: 'item', id: 'bookings', label: 'Bookings', icon: '📋', badge: true },
   { type: 'item', id: 'quotes', label: 'Quotes', icon: '📝' },
   { type: 'item', id: 'invoices', label: 'Invoices', icon: '💷' },
+  { type: 'item', id: 'rates', label: 'Rates', icon: '🏷️' },
   { type: 'item', id: 'reports', label: 'Reports', icon: '📊', gap: true },
   { type: 'heading', label: 'Website' },
   { type: 'item', id: 'website', label: 'Edit Website', icon: '🎨' },
@@ -582,6 +584,7 @@ async function switchTab(tab) {
     else if (tab === 'customers') await renderCustomers(main);
     else if (tab === 'quotes') await renderQuotes(main);
     else if (tab === 'invoices') await renderInvoices(main);
+    else if (tab === 'rates') await renderRates(main);
     else if (tab === 'reports') await renderReports(main);
     else if (tab === 'website') await renderWebsiteEditor(main);
     else if (tab === 'gallery') await renderGallery(main);
@@ -1877,8 +1880,207 @@ async function renderInvoices(main) {
   drawList();
 }
 
+/* ---------- 4a. Dedicated Rates & Price List Section ---------- */
+
+async function renderRates(main) {
+  const data = await api('admin/price-list');
+  setPriceList(data.price_list || []);
+  const UNITS = ['m²', 'm', 'day', 'room', 'item', 'hr', 'job'];
+  // Keep in-memory copy of all rows so Save All never drops filtered-out rates
+  const workingRates = (data.price_list || []).map(p => ({
+    id: Number(p.id),
+    description: String(p.description || ''),
+    unit: String(p.unit || 'm²'),
+    rate: Number(p.rate || 0),
+  }));
+
+  const saveAllRates = async btn => {
+    const items = workingRates
+      .map(r => ({
+        description: String(r.description || '').trim(),
+        unit: String(r.unit || 'm²').trim() || 'item',
+        rate: Math.max(0, Number(r.rate) || 0),
+      }))
+      .filter(r => r.description !== '');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+      const res = await api('admin/price-list', { method: 'POST', body: { items } });
+      setPriceList(res.price_list);
+      toast(`Saved all ${items.length} rate(s)!`);
+      await renderRates(main);
+    } catch (e) {
+      toast(e.message);
+      if (btn) { btn.disabled = false; btn.textContent = 'Save All Changes'; }
+    }
+  };
+
+  const drawList = () => {
+    const term = (state.ratesSearch || '').trim().toLowerCase();
+    const list = workingRates.filter(r => !term || [r.description, r.unit, String(r.rate)].some(v => String(v || '').toLowerCase().includes(term)));
+    const sumEl = document.getElementById('rates-summary');
+    if (sumEl) {
+      sumEl.innerHTML = `Showing <strong>${list.length}</strong> of <strong>${workingRates.length}</strong> saved rate(s)`;
+    }
+    const wrap = document.getElementById('rates-list');
+    if (!wrap) return;
+    if (!list.length) {
+      wrap.innerHTML = `<div class="panel empty-state">${workingRates.length ? 'No rates match your search. Clear the search box above.' : 'No saved rates yet. Add your first rate above!'}</div>`;
+      return;
+    }
+    wrap.innerHTML = list.map(r => {
+      const uList = UNITS.includes(r.unit) ? UNITS : [r.unit, ...UNITS];
+      return `
+        <div class="rate-page-card" data-rate-id="${r.id}">
+          <div class="field" style="margin-bottom:8px">
+            <label>Description</label>
+            <input type="text" class="rp-desc" value="${esc(r.description)}" placeholder="Work description">
+          </div>
+          <div class="rate-page-row">
+            <div class="field" style="margin-bottom:0">
+              <label>Unit</label>
+              <select class="rp-unit">${uList.map(u => `<option value="${esc(u)}" ${r.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>Rate (£)</label>
+              <input type="number" step="any" min="0" inputmode="decimal" class="rp-rate" value="${r.rate > 0 ? esc(Number(r.rate).toFixed(2)) : ''}" placeholder="0.00">
+            </div>
+          </div>
+          <div class="rate-page-actions">
+            <button type="button" class="btn btn-green btn-sm rp-save">Save</button>
+            <button type="button" class="btn btn-danger btn-sm rp-del">Delete</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    wrap.querySelectorAll('.rate-page-card').forEach(card => {
+      const id = Number(card.dataset.rateId);
+      const item = workingRates.find(x => x.id === id);
+      const descEl = card.querySelector('.rp-desc');
+      const unitEl = card.querySelector('.rp-unit');
+      const rateEl = card.querySelector('.rp-rate');
+      const saveBtn = card.querySelector('.rp-save');
+      const delBtn = card.querySelector('.rp-del');
+
+      const syncLocal = () => {
+        if (!item) return;
+        item.description = descEl.value;
+        item.unit = unitEl.value;
+        item.rate = Math.max(0, Number(rateEl.value) || 0);
+      };
+      descEl.addEventListener('input', syncLocal);
+      unitEl.addEventListener('change', syncLocal);
+      rateEl.addEventListener('input', syncLocal);
+      rateEl.addEventListener('focus', () => rateEl.select());
+
+      saveBtn.onclick = async () => {
+        syncLocal();
+        const description = descEl.value.trim();
+        const unit = unitEl.value;
+        const rate = Math.max(0, Number(rateEl.value) || 0);
+        if (!description) return toast('Enter a rate description first.');
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        try {
+          const res = await api(`admin/price-list/${id}`, { method: 'POST', body: { description, unit, rate } });
+          setPriceList(res.price_list);
+          if (item) { item.description = description; item.unit = unit; item.rate = rate; }
+          rateEl.value = rate > 0 ? rate.toFixed(2) : '';
+          saveBtn.textContent = 'Saved ✓';
+          toast(`Saved "${description}" (${money(rate)}/${unit})`);
+          setTimeout(() => { saveBtn.textContent = 'Save'; saveBtn.disabled = false; }, 1200);
+        } catch (e) {
+          toast(e.message);
+          saveBtn.textContent = 'Save';
+          saveBtn.disabled = false;
+        }
+      };
+
+      delBtn.onclick = async () => {
+        const label = descEl.value.trim() || 'this rate';
+        if (!confirm(`Delete saved rate "${label}"?`)) return;
+        try {
+          const res = await api(`admin/price-list/${id}/delete`, { method: 'POST' });
+          setPriceList(res.price_list);
+          const idx = workingRates.findIndex(x => x.id === id);
+          if (idx >= 0) workingRates.splice(idx, 1);
+          toast('Rate deleted');
+          drawList();
+        } catch (e) { toast(e.message); }
+      };
+    });
+  };
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Rates &amp; Price List</h1>
+        <p>Set your standard plastering, rendering, day, and m&sup2; rates. Used automatically in Quotes, Invoices, and the Room m&sup2; Calculator.</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="btn btn-green" id="rates-save-all-top">Save All Changes</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin-bottom:10px">Add New Rate</h2>
+      <div class="field">
+        <label for="rates-new-desc">Description</label>
+        <input id="rates-new-desc" type="text" placeholder="e.g. Skim hallway &amp; landing">
+      </div>
+      <div class="rate-page-row">
+        <div class="field" style="margin-bottom:10px">
+          <label for="rates-new-unit">Unit</label>
+          <select id="rates-new-unit">${UNITS.map(u => `<option value="${u}">${u}</option>`).join('')}</select>
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label for="rates-new-rate">Rate (£)</label>
+          <input id="rates-new-rate" type="number" step="any" min="0" inputmode="decimal" placeholder="0.00">
+        </div>
+      </div>
+      <button type="button" class="btn btn-primary" id="rates-add-btn">+ Add Rate</button>
+    </div>
+
+    <div class="panel cust-controls">
+      <div class="cust-control-row">
+        <input type="search" id="rates-search" placeholder="Search rates (e.g. ceiling, render, day)…" value="${esc(state.ratesSearch)}">
+        <div class="cust-summary" id="rates-summary" style="align-self:center"></div>
+      </div>
+    </div>
+
+    <div class="job-list" id="rates-list"></div>
+
+    <div style="margin-top:16px">
+      <button type="button" class="btn btn-green" id="rates-save-all-bot" style="width:100%;padding:12px">Save All Changes</button>
+    </div>`;
+
+  document.getElementById('rates-search').addEventListener('input', e => {
+    state.ratesSearch = e.target.value;
+    drawList();
+  });
+  document.getElementById('rates-new-rate').addEventListener('focus', e => e.target.select());
+  document.getElementById('rates-add-btn').onclick = async () => {
+    const description = document.getElementById('rates-new-desc').value.trim();
+    const unit = document.getElementById('rates-new-unit').value;
+    const rate = Math.max(0, Number(document.getElementById('rates-new-rate').value) || 0);
+    if (!description) return toast('Enter a rate description first.');
+    try {
+      const res = await api('admin/price-list/add', { method: 'POST', body: { description, unit, rate } });
+      setPriceList(res.price_list);
+      toast(`Added "${description}" (${money(rate)}/${unit})!`);
+      await renderRates(main);
+    } catch (e) { toast(e.message); }
+  };
+  document.getElementById('rates-save-all-top').onclick = e => saveAllRates(e.currentTarget);
+  document.getElementById('rates-save-all-bot').onclick = e => saveAllRates(e.currentTarget);
+
+  drawList();
+}
+
 async function openDocModal(type, existing = null, fromBooking = null, prefillWorkDate = '') {
-  await ensureCustomersLoaded();
+  await Promise.all([
+    ensureCustomersLoaded(),
+    api('admin/price-list').then(r => setPriceList(r.price_list || [])).catch(() => {}),
+  ]);
   if (!state.settingsData) await loadSettingsQuick();
   const isQuote = type === 'quote';
   const s = state.settingsData?.settings || {};
@@ -1964,7 +2166,10 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
     <div class="rates-drawer" id="doc-rates-drawer" hidden>
       <div class="rates-drawer-head">
         <strong>Manage Saved Rates</strong>
-        <button type="button" class="btn btn-outline btn-sm" id="doc-rates-close">Hide</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" id="doc-open-rates-page-btn">Manage All Rates &rarr;</button>
+          <button type="button" class="btn btn-outline btn-sm" id="doc-rates-close">Hide</button>
+        </div>
       </div>
       <div class="rate-add-box">
         <div class="field" style="margin-bottom:8px">
@@ -1978,7 +2183,7 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
           </div>
           <div class="field" style="margin-bottom:8px">
             <label for="nr-rate">Rate (£)</label>
-            <input id="nr-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+            <input id="nr-rate" type="number" step="any" min="0" inputmode="decimal" placeholder="0.00">
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2133,34 +2338,46 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
       listEl.innerHTML = '<div style="font-size:0.84rem;color:var(--ink-500);padding:8px 0">No saved rates yet. Add your first rate above.</div>';
       return;
     }
-    listEl.innerHTML = pl.map(p => `
+    listEl.innerHTML = pl.map(p => {
+      const uList = UNITS.includes(p.unit) ? UNITS : [p.unit, ...UNITS];
+      const rVal = Number(p.rate || 0);
+      return `
       <div class="rate-edit-row" data-rate-id="${p.id}">
-        <div class="rate-edit-info">
-          <strong>${esc(p.description)}</strong>
-          <small>per ${esc(p.unit)}</small>
+        <div class="rate-edit-info" style="width:100%">
+          <input type="text" class="rate-edit-desc" value="${esc(p.description)}" aria-label="Description for ${esc(p.description)}">
         </div>
         <div class="rate-edit-controls">
-          <input type="number" step="0.01" min="0" inputmode="decimal" class="rate-edit-val" value="${Number(p.rate || 0).toFixed(2)}" aria-label="Rate for ${esc(p.description)}">
+          <select class="rate-edit-unit" aria-label="Unit for ${esc(p.description)}">${uList.map(u => `<option value="${esc(u)}" ${p.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+          <input type="number" step="any" min="0" inputmode="decimal" class="rate-edit-val" value="${rVal > 0 ? rVal.toFixed(2) : ''}" placeholder="0.00" aria-label="Rate for ${esc(p.description)}">
           <button type="button" class="btn btn-green btn-sm rate-use-btn">+ Use</button>
           <button type="button" class="btn btn-outline btn-sm rate-save-btn">Save</button>
           <button type="button" class="btn btn-danger btn-sm rate-del-btn" title="Delete rate">&times;</button>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
 
     listEl.querySelectorAll('.rate-edit-row').forEach(rowEl => {
       const id = Number(rowEl.dataset.rateId);
       const getItem = () => getPriceList().find(x => Number(x.id) === id);
+      const descEl = rowEl.querySelector('.rate-edit-desc');
+      const unitEl = rowEl.querySelector('.rate-edit-unit');
+      const valEl = rowEl.querySelector('.rate-edit-val');
+      valEl.addEventListener('focus', () => valEl.select());
+
       rowEl.querySelector('.rate-use-btn').onclick = () => {
         const it = getItem();
         if (!it) return;
-        const rateVal = Number(rowEl.querySelector('.rate-edit-val').value);
-        addRow({ description: it.description, qty: 1, unit: it.unit, unit_rate: Number.isFinite(rateVal) ? rateVal : it.rate });
-        toast(`Added "${it.description}"`);
+        const rateVal = Number(valEl.value);
+        addRow({ description: descEl.value.trim() || it.description, qty: 1, unit: unitEl.value || it.unit, unit_rate: Number.isFinite(rateVal) && valEl.value !== '' ? rateVal : it.rate });
+        toast(`Added "${descEl.value.trim() || it.description}"`);
       };
       rowEl.querySelector('.rate-save-btn').onclick = async () => {
-        const rateVal = Math.max(0, Number(rowEl.querySelector('.rate-edit-val').value) || 0);
+        const description = descEl.value.trim();
+        const unit = unitEl.value;
+        const rateVal = Math.max(0, Number(valEl.value) || 0);
+        if (!description) return toast('Enter a rate description first.');
         try {
-          const res = await api(`admin/price-list/${id}`, { method: 'PUT', body: { rate: rateVal } });
+          const res = await api(`admin/price-list/${id}`, { method: 'POST', body: { description, unit, rate: rateVal } });
           setPriceList(res.price_list);
           renderRatePicker();
           renderRatesDrawerList();
@@ -2171,7 +2388,7 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
         const it = getItem();
         if (!confirm(`Delete saved rate "${it ? it.description : ''}"?`)) return;
         try {
-          const res = await api(`admin/price-list/${id}`, { method: 'DELETE' });
+          const res = await api(`admin/price-list/${id}/delete`, { method: 'POST' });
           setPriceList(res.price_list);
           renderRatePicker();
           renderRatesDrawerList();
@@ -2184,7 +2401,7 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
   const addRow = (it = { description: '', qty: 1, unit: 'm²', unit_rate: 0 }) => {
     const unitList = UNITS.includes(it.unit) ? UNITS : [it.unit, ...UNITS];
     const rateVal = Number(it.unit_rate);
-    const rateAttr = (it.description === '' && (!rateVal || rateVal === 0)) ? '' : esc(it.unit_rate);
+    const rateAttr = rateVal > 0 ? esc(it.unit_rate) : '';
     const row = document.createElement('div');
     row.className = 'line-row';
     row.innerHTML = `
@@ -2195,7 +2412,7 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
       <div class="line-row-nums">
         <div class="li-cell">
           <label>Qty</label>
-          <input class="li-qty" type="number" step="0.1" min="0" inputmode="decimal" value="${esc(it.qty)}">
+          <input class="li-qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(it.qty)}">
         </div>
         <div class="li-cell">
           <label>Unit</label>
@@ -2203,7 +2420,7 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
         </div>
         <div class="li-cell">
           <label>Rate (£)</label>
-          <input class="li-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" value="${rateAttr}">
+          <input class="li-rate" type="number" step="any" min="0" inputmode="decimal" placeholder="0.00" value="${rateAttr}">
         </div>
         <div class="li-cell li-cell-total">
           <label>Line Total</label>
@@ -2214,7 +2431,13 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
         <button type="button" class="btn btn-outline btn-sm li-save-rate">&#9733; Save to Rates</button>
         <button type="button" class="btn btn-danger btn-sm li-del">Remove</button>
       </div>`;
-    row.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
+    row.querySelectorAll('.li-qty, .li-rate, .li-unit').forEach(el => {
+      el.addEventListener('input', recalc);
+      el.addEventListener('change', recalc);
+    });
+    row.querySelectorAll('.li-qty, .li-rate').forEach(el => {
+      el.addEventListener('focus', () => el.select());
+    });
     row.querySelector('.li-del').onclick = () => { row.remove(); recalc(); };
     row.querySelector('.li-save-rate').onclick = async () => {
       const desc = row.querySelector('.li-desc').value.trim();
@@ -2243,6 +2466,11 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
     if (!ratesDrawer.hidden) renderRatesDrawerList();
   };
   document.getElementById('doc-rates-close').onclick = () => { ratesDrawer.hidden = true; };
+  document.getElementById('doc-open-rates-page-btn')?.addEventListener('click', () => {
+    if (!confirm('Leave this form and open the full Rates section? (Unsaved changes here will be lost.)')) return;
+    closeModal();
+    switchTab('rates');
+  });
 
   const addNewRate = async (alsoAddLine) => {
     const desc = document.getElementById('nr-desc').value.trim();
@@ -3496,42 +3724,12 @@ async function renderSettings(main) {
     </div>
 
     <div class="panel" id="rates-settings-panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <h2 style="margin:0">Saved Rates &amp; Price List</h2>
-        <button type="button" class="btn btn-green btn-sm" id="sr-save-all">Save All Rates</button>
-      </div>
-      <p style="font-size:0.86rem;color:var(--ink-500);margin-top:0">Used automatically in the Quote and Invoice rate pickers and the room m&sup2; calculator. You can also add or edit rates directly inside any Quote or Invoice.</p>
-      <div class="rate-add-box" style="margin-bottom:12px">
-        <div class="field" style="margin-bottom:8px">
-          <label for="sr-new-desc">Add New Rate</label>
-          <input id="sr-new-desc" type="text" placeholder="e.g. Skim hallway &amp; landing">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <h2 style="margin:0 0 4px">Saved Rates &amp; Price List</h2>
+          <p style="font-size:0.86rem;color:var(--ink-500);margin:0"><strong>${(data.price_list || []).length}</strong> saved rate(s) configured for Quotes, Invoices, and the Room m&sup2; Calculator.</p>
         </div>
-        <div class="form-row">
-          <div class="field" style="margin-bottom:8px">
-            <label for="sr-new-unit">Unit</label>
-            <select id="sr-new-unit">${['m²','m','day','room','item','hr','job'].map(u => `<option value="${u}">${u}</option>`).join('')}</select>
-          </div>
-          <div class="field" style="margin-bottom:8px">
-            <label for="sr-new-rate">Rate (£)</label>
-            <input id="sr-new-rate" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
-          </div>
-        </div>
-        <button type="button" class="btn btn-outline btn-sm" id="sr-add-btn">+ Add Rate</button>
-      </div>
-      <div class="rates-drawer-list" id="sr-list">
-        ${(data.price_list || []).map(p => {
-          const uList = ['m²','m','day','room','item','hr','job'];
-          const opts = uList.includes(p.unit) ? uList : [p.unit, ...uList];
-          return `
-            <div class="rate-settings-row" data-sr-id="${p.id}">
-              <input type="text" class="sr-desc" value="${esc(p.description)}" aria-label="Rate description">
-              <div class="rate-edit-controls">
-                <select class="sr-unit" aria-label="Rate unit">${opts.map(u => `<option ${p.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
-                <input type="number" step="0.01" min="0" inputmode="decimal" class="rate-edit-val sr-rate" value="${Number(p.rate || 0).toFixed(2)}" aria-label="Rate £">
-                <button type="button" class="btn btn-danger btn-sm sr-del-btn" title="Delete rate">Delete</button>
-              </div>
-            </div>`;
-        }).join('') || '<div class="empty-state" style="padding:14px">No saved rates yet. Add one above!</div>'}
+        <button type="button" class="btn btn-primary" id="settings-open-rates-btn">Open Rates Section</button>
       </div>
     </div>
 
@@ -3705,47 +3903,7 @@ async function renderSettings(main) {
     } catch (e) { toast(e.message); }
   };
 
-  document.getElementById('sr-add-btn')?.addEventListener('click', async () => {
-    const description = document.getElementById('sr-new-desc').value.trim();
-    const unit = document.getElementById('sr-new-unit').value;
-    const rate = Math.max(0, Number(document.getElementById('sr-new-rate').value) || 0);
-    if (!description) return toast('Enter a rate description first.');
-    try {
-      const res = await api('admin/price-list/add', { method: 'POST', body: { description, unit, rate } });
-      setPriceList(res.price_list);
-      toast(`Added rate "${description}"!`);
-      renderSettings(main);
-    } catch (e) { toast(e.message); }
-  });
-
-  document.getElementById('sr-save-all')?.addEventListener('click', async () => {
-    const items = [...main.querySelectorAll('.rate-settings-row')].map(row => ({
-      description: row.querySelector('.sr-desc').value.trim(),
-      unit: row.querySelector('.sr-unit').value,
-      rate: Math.max(0, Number(row.querySelector('.sr-rate').value) || 0),
-    })).filter(x => x.description !== '');
-    try {
-      const res = await api('admin/price-list', { method: 'POST', body: { items } });
-      setPriceList(res.price_list);
-      toast('Saved all rates!');
-      renderSettings(main);
-    } catch (e) { toast(e.message); }
-  });
-
-  main.querySelectorAll('.sr-del-btn').forEach(btn => {
-    btn.onclick = async () => {
-      const row = btn.closest('.rate-settings-row');
-      const id = Number(row?.dataset.srId);
-      const label = row?.querySelector('.sr-desc')?.value || 'this rate';
-      if (!confirm(`Delete saved rate "${label}"?`)) return;
-      try {
-        const res = await api(`admin/price-list/${id}`, { method: 'DELETE' });
-        setPriceList(res.price_list);
-        toast('Rate deleted');
-        renderSettings(main);
-      } catch (e) { toast(e.message); }
-    };
-  });
+  document.getElementById('settings-open-rates-btn')?.addEventListener('click', () => switchTab('rates'));
 
   document.getElementById('pw-form').addEventListener('submit', async e => {
     e.preventDefault();
