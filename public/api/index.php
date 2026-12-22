@@ -267,11 +267,15 @@ try {
     // 4. Auth status / Setup / Login / Google OAuth / Logout
     if ($route === 'auth/status' && $method === 'GET') {
         $admin = current_admin();
+        $pending = $admin === null ? mfa_pending_admin() : null;
         $g = google_oauth_config();
         json_out([
             'has_admin' => has_admin(),
             'authenticated' => $admin !== null,
             'admin' => $admin,
+            'mfa_pending' => $pending !== null,
+            'mfa_pending_email' => $pending ? (string)$pending['email'] : '',
+            'mfa_pending_provider' => $pending ? (string)($pending['mfa_provider'] ?? '') : '',
             'csrf' => csrf_token(),
             'default_email' => get_setting('email', 'Johnkildunne@gmail.com'),
             'google_oauth_enabled' => $g['enabled'],
@@ -332,12 +336,12 @@ try {
             exit;
         }
         q('DELETE FROM app_login_tokens WHERE token = ?', [$token]);
-        start_app_session();
-        session_regenerate_id(true);
-        $_SESSION['admin_id'] = (int)$row['admin_id'];
-        if (empty($_SESSION['csrf'])) {
-            $_SESSION['csrf'] = bin2hex(random_bytes(24));
+        $adminRow = q('SELECT * FROM admins WHERE id = ?', [(int)$row['admin_id']])->fetch();
+        if (!$adminRow) {
+            header('Location: /app/index.html?auth_error=invalid_state', true, 302);
+            exit;
         }
+        complete_admin_login($adminRow, true);
         header('Location: /app/index.html', true, 302);
         exit;
     }
@@ -371,15 +375,62 @@ try {
         if (!$admin || !password_verify($pass, (string)$admin['password_hash'])) {
             json_out(['error' => 'Incorrect email or password.'], 401);
         }
-        q('UPDATE admins SET last_login_at = ? WHERE id = ?', [date('c'), $admin['id']]);
-        start_app_session();
-        session_regenerate_id(true);
-        $_SESSION['admin_id'] = (int)$admin['id'];
+        $loginRes = complete_admin_login($admin, true);
+        if (!empty($loginRes['mfa_required'])) {
+            json_out([
+                'ok' => true,
+                'mfa_required' => true,
+                'email' => (string)$admin['email'],
+                'mfa_provider' => (string)($admin['mfa_provider'] ?? ''),
+                'csrf' => csrf_token(),
+            ]);
+        }
         json_out([
             'ok' => true,
+            'mfa_required' => false,
             'csrf' => csrf_token(),
             'admin' => ['id' => (int)$admin['id'], 'email' => $admin['email'], 'name' => $admin['name']],
         ]);
+    }
+
+    if ($route === 'auth/mfa/verify' && $method === 'POST') {
+        if (!check_rate_limit('mfa_verify', 10, 900)) {
+            json_out(['error' => 'Too many verification attempts. Please wait 15 minutes and try again.'], 429);
+        }
+        $pending = mfa_pending_admin();
+        if (!$pending) {
+            json_out(['error' => 'Your sign-in session expired. Please sign in again.'], 401);
+        }
+        $in = json_body();
+        $code = trim((string)($in['code'] ?? ''));
+        $trustDevice = !empty($in['trust_device']);
+        $adminId = (int)$pending['id'];
+
+        $usedRecovery = false;
+        $valid = mfa_verify_totp((string)$pending['mfa_secret'], $code, 1);
+        if (!$valid) {
+            $valid = mfa_verify_and_consume_recovery($adminId, $code);
+            if ($valid) $usedRecovery = true;
+        }
+        if (!$valid) {
+            json_out(['error' => 'Invalid 6-digit authenticator or recovery code. Check the time on your phone and try again.'], 401);
+        }
+        if ($trustDevice) {
+            mfa_trust_this_device($adminId, 30);
+        }
+        complete_admin_login($pending, false);
+        json_out([
+            'ok' => true,
+            'used_recovery' => $usedRecovery,
+            'csrf' => csrf_token(),
+            'admin' => ['id' => $adminId, 'email' => $pending['email'], 'name' => $pending['name']],
+        ]);
+    }
+
+    if ($route === 'auth/mfa/cancel' && $method === 'POST') {
+        start_app_session();
+        unset($_SESSION['mfa_pending_admin_id'], $_SESSION['mfa_pending_at']);
+        json_out(['ok' => true]);
     }
 
     if ($route === 'auth/logout' && $method === 'POST') {
@@ -395,6 +446,110 @@ try {
         $admin = require_admin();
         if (!in_array($method, ['GET', 'HEAD'], true)) {
             verify_csrf();
+        }
+
+        // MFA Setup & Management (Google Authenticator / Microsoft Authenticator)
+        if ($route === 'admin/mfa/status' && $method === 'GET') {
+            $row = q('SELECT * FROM admins WHERE id = ?', [(int)$admin['id']])->fetch();
+            json_out([
+                'mfa_enabled' => !empty($row['mfa_enabled']),
+                'mfa_provider' => (string)($row['mfa_provider'] ?? ''),
+                'mfa_enabled_at' => $row['mfa_enabled_at'] ?? null,
+                'recovery_remaining' => mfa_recovery_count($row ?: []),
+                'trusted_devices' => mfa_trusted_device_count((int)$admin['id']),
+            ]);
+        }
+
+        if ($route === 'admin/mfa/setup' && $method === 'POST') {
+            $in = json_body();
+            $provider = strtolower(trim((string)($in['provider'] ?? 'google')));
+            if (!in_array($provider, ['google', 'microsoft'], true)) $provider = 'google';
+            $secret = mfa_generate_secret(20);
+            start_app_session();
+            $_SESSION['mfa_setup_secret'] = $secret;
+            $_SESSION['mfa_setup_provider'] = $provider;
+            $uri = mfa_otpauth_uri((string)$admin['email'], $secret, 'John Kildunne Plastering');
+            json_out([
+                'ok' => true,
+                'provider' => $provider,
+                'secret' => $secret,
+                'formatted_secret' => mfa_format_secret($secret),
+                'otpauth_uri' => $uri,
+                'qr_svg' => qr_svg($uri, 5, 4),
+            ]);
+        }
+
+        if ($route === 'admin/mfa/enable' && $method === 'POST') {
+            $in = json_body();
+            $code = trim((string)($in['code'] ?? ''));
+            start_app_session();
+            $secret = (string)($_SESSION['mfa_setup_secret'] ?? '');
+            $provider = (string)($_SESSION['mfa_setup_provider'] ?? 'google');
+            if ($secret === '') {
+                json_out(['error' => 'No active MFA setup found. Click Set up again.'], 422);
+            }
+            if (!mfa_verify_totp($secret, $code, 1)) {
+                json_out(['error' => 'That 6-digit code did not match. Enter the latest code shown in your Authenticator app.'], 422);
+            }
+            $recovery = mfa_generate_recovery_codes(8);
+            $adminId = (int)$admin['id'];
+            q(
+                'UPDATE admins SET mfa_enabled = 1, mfa_secret = ?, mfa_provider = ?, mfa_recovery_json = ?, mfa_enabled_at = ? WHERE id = ?',
+                [$secret, $provider, json_encode($recovery['hashes']), date('c'), $adminId]
+            );
+            unset($_SESSION['mfa_setup_secret'], $_SESSION['mfa_setup_provider']);
+            mfa_trust_this_device($adminId, 30);
+            json_out([
+                'ok' => true,
+                'provider' => $provider,
+                'recovery_codes' => $recovery['plain'],
+            ]);
+        }
+
+        if (($route === 'admin/mfa/disable' || $route === 'admin/mfa/recovery') && $method === 'POST') {
+            $in = json_body();
+            $adminId = (int)$admin['id'];
+            $row = q('SELECT * FROM admins WHERE id = ?', [$adminId])->fetch();
+            $code = trim((string)($in['code'] ?? ''));
+            $password = (string)($in['password'] ?? '');
+            $verified = false;
+            if ($code !== '' && !empty($row['mfa_secret'])) {
+                $verified = mfa_verify_totp((string)$row['mfa_secret'], $code, 1);
+            }
+            if (!$verified && $password !== '') {
+                $verified = password_verify($password, (string)$row['password_hash']);
+            }
+            if (!$verified) {
+                json_out(['error' => 'Enter a valid 6-digit Authenticator code or your current password to confirm.'], 403);
+            }
+            if ($route === 'admin/mfa/disable') {
+                q("UPDATE admins SET mfa_enabled = 0, mfa_secret = '', mfa_provider = '', mfa_recovery_json = '[]', mfa_enabled_at = NULL WHERE id = ?", [$adminId]);
+                mfa_revoke_trusted_devices($adminId);
+                json_out(['ok' => true]);
+            }
+            $recovery = mfa_generate_recovery_codes(8);
+            q('UPDATE admins SET mfa_recovery_json = ? WHERE id = ?', [json_encode($recovery['hashes']), $adminId]);
+            json_out(['ok' => true, 'recovery_codes' => $recovery['plain']]);
+        }
+
+        if ($route === 'admin/mfa/revoke-devices' && $method === 'POST') {
+            mfa_revoke_trusted_devices((int)$admin['id']);
+            json_out(['ok' => true]);
+        }
+
+        // Website Editor (reorder/show-hide sections, edit copy, services, FAQs, announcement)
+        if ($route === 'admin/website' && $method === 'GET') {
+            json_out(['content' => get_site_content(), 'defaults' => default_site_content()]);
+        }
+        if ($route === 'admin/website' && $method === 'POST') {
+            $in = json_body();
+            if (!is_array($in)) json_out(['error' => 'Invalid website content payload.'], 422);
+            set_setting('site_layout_json', json_encode($in, JSON_UNESCAPED_UNICODE));
+            json_out(['ok' => true, 'content' => get_site_content()]);
+        }
+        if ($route === 'admin/website/reset' && $method === 'POST') {
+            set_setting('site_layout_json', '');
+            json_out(['ok' => true, 'content' => get_site_content()]);
         }
 
         // Dashboard Overview
@@ -967,7 +1122,13 @@ try {
                     $now,
                 ]
             );
-            json_out(['ok' => true, 'booking' => enrich_booking(q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch())], 201);
+            $created = q('SELECT * FROM bookings WHERE ref = ?', [$ref])->fetch();
+            $mailRes = null;
+            $confirmedVisit = trim((string)($in['confirmed_visit'] ?? ''));
+            if (!empty($in['send_visit_email']) && $confirmedVisit !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $mailRes = send_visit_confirmation_email($created, $confirmedVisit);
+            }
+            json_out(['ok' => true, 'booking' => enrich_booking($created), 'mail' => $mailRes], 201);
         }
 
         if (preg_match('#^admin/bookings/(\d+)$#', $route, $m)) {

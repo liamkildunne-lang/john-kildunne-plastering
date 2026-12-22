@@ -7,7 +7,7 @@ const state = {
   defaultEmail: 'Johnkildunne@gmail.com',
   googleOAuthEnabled: false,
   googleRedirectUri: '',
-  tab: 'dashboard',
+  tab: 'calendar',
   bookingFilter: 'all',
   calendarMonth: new Date().toISOString().slice(0, 7),
   selectedDate: new Date().toISOString().slice(0, 10),
@@ -23,6 +23,8 @@ const state = {
   photos: [],
   reviewsData: null,
   settingsData: null,
+  websiteData: null,
+  mfaStatus: null,
   reportsData: null,
   reportSlicers: {
     range: 'all',
@@ -204,7 +206,7 @@ function closeModal() { modalRoot.innerHTML = ''; }
 
 async function boot() {
   const hash = location.hash.replace('#', '');
-  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'reports', 'gallery', 'reviews', 'settings'].includes(hash)) {
+  if (['dashboard', 'calendar', 'bookings', 'customers', 'quotes', 'invoices', 'reports', 'website', 'gallery', 'reviews', 'settings'].includes(hash)) {
     state.tab = hash;
   }
   try {
@@ -215,6 +217,9 @@ async function boot() {
     state.googleOAuthEnabled = !!auth.google_oauth_enabled;
     state.googleRedirectUri = auth.google_redirect_uri || (location.origin + '/api/auth/google/callback');
     state.admin = auth.admin || null;
+    if (!state.admin && auth.mfa_pending) {
+      return renderMfaChallenge(auth.mfa_pending_email || state.defaultEmail, auth.mfa_pending_provider || '');
+    }
     if (!state.admin) return renderAuth();
     await loadSettingsQuick();
     renderShell();
@@ -231,6 +236,86 @@ async function loadSettingsQuick() {
 }
 
 const GOOGLE_G_SVG = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+
+function renderMfaChallenge(email, provider = '') {
+  const appName = provider === 'microsoft'
+    ? 'Microsoft Authenticator'
+    : (provider === 'google' ? 'Google Authenticator' : 'Google or Microsoft Authenticator');
+  let usingRecovery = false;
+
+  appEl.innerHTML = `
+    <div class="auth-wrap">
+      <div class="auth-card">
+        <div class="auth-logo">
+          <img src="/assets/logo-sm.png" alt="John Kildunne Plastering">
+          <div>
+            <h1>Two-Factor Check</h1>
+            <span>${esc(email)}</span>
+          </div>
+        </div>
+        <p style="font-size:0.9rem;color:#354139;margin-top:0" id="mfa-hint">
+          Open <strong>${esc(appName)}</strong> on your phone and enter the 6-digit code shown for <strong>John Kildunne Plastering</strong>.
+        </p>
+        <form id="mfa-verify-form">
+          <div class="field">
+            <label for="mfa-code" id="mfa-code-lbl">6-Digit Authenticator Code</label>
+            <input type="text" id="mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required style="font-size:1.35rem;letter-spacing:0.22em;text-align:center;font-weight:700">
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;margin-bottom:14px;cursor:pointer">
+            <input type="checkbox" id="mfa-trust" checked> Trust this device for 30 days
+          </label>
+          <div id="mfa-err" style="color:#b42318;font-size:0.86rem;font-weight:600;margin-bottom:10px"></div>
+          <button type="submit" class="btn btn-green" style="width:100%;padding:12px">Verify &amp; Sign In</button>
+        </form>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap;font-size:0.84rem">
+          <button type="button" id="mfa-toggle-rec" style="background:none;border:none;color:var(--green-900);font-weight:700;cursor:pointer;padding:0;text-decoration:underline">Use a recovery code</button>
+          <button type="button" id="mfa-cancel-btn" style="background:none;border:none;color:var(--ink-500);font-weight:600;cursor:pointer;padding:0">Back to sign in</button>
+        </div>
+      </div>
+    </div>`;
+
+  const codeInp = document.getElementById('mfa-code');
+  codeInp?.focus();
+
+  document.getElementById('mfa-toggle-rec').onclick = () => {
+    usingRecovery = !usingRecovery;
+    document.getElementById('mfa-code-lbl').textContent = usingRecovery ? '8-Character Recovery Code' : '6-Digit Authenticator Code';
+    codeInp.placeholder = usingRecovery ? 'ABCD-EFGH' : '123456';
+    codeInp.inputMode = usingRecovery ? 'text' : 'numeric';
+    codeInp.value = '';
+    document.getElementById('mfa-toggle-rec').textContent = usingRecovery ? 'Use 6-digit app code' : 'Use a recovery code';
+    codeInp.focus();
+  };
+
+  document.getElementById('mfa-cancel-btn').onclick = async () => {
+    try { await api('auth/mfa/cancel', { method: 'POST' }); } catch (_) {}
+    renderAuth();
+  };
+
+  document.getElementById('mfa-verify-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = document.getElementById('mfa-err');
+    err.textContent = '';
+    try {
+      const res = await api('auth/mfa/verify', {
+        method: 'POST',
+        body: {
+          code: codeInp.value.trim(),
+          trust_device: !!document.getElementById('mfa-trust').checked,
+        },
+      });
+      state.csrf = res.csrf || state.csrf;
+      state.admin = res.admin;
+      state.hasAdmin = true;
+      await loadSettingsQuick();
+      renderShell();
+      switchTab(state.tab);
+      if (res.used_recovery) toast('Signed in with a recovery code.');
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+  });
+}
 
 function renderAuth() {
   const isSetup = !state.hasAdmin;
@@ -273,7 +358,7 @@ function renderAuth() {
         ${errBanner}
         ${googleBtn}
         ${isSetup
-          ? `<p style="font-size:0.9rem;color:#354139;margin-top:0">Set a password for John's admin dashboard to manage quote bookings, calendar, customers, invoices, Google reviews, and gallery photos.</p>`
+          ? `<p style="font-size:0.9rem;color:#354139;margin-top:0">Set a password for John's admin dashboard to manage quote bookings, calendar, contacts, invoices, Google reviews, and gallery photos.</p>`
           : ''}
         <form id="auth-form">
           ${isSetup ? `<div class="field"><label>Name</label><input type="text" name="name" value="John Kildunne" required></div>` : ''}
@@ -303,6 +388,9 @@ function renderAuth() {
       const payload = Object.fromEntries(fd.entries());
       const res = await api(isSetup ? 'auth/setup' : 'auth/login', { method: 'POST', body: payload });
       state.csrf = res.csrf || state.csrf;
+      if (res.mfa_required) {
+        return renderMfaChallenge(res.email || payload.email, res.mfa_provider || '');
+      }
       state.admin = res.admin;
       state.hasAdmin = true;
       await loadSettingsQuick();
@@ -316,24 +404,27 @@ function renderAuth() {
 
 /* ---------- Shell & Navigation (Cheeseburger Slide-Out Drawer) ---------- */
 
-const NAV = [
-  ['dashboard', 'Dashboard', '🏠'],
-  ['calendar', 'Work Calendar', '📅'],
-  ['bookings', 'Bookings & Visits', '📋'],
-  ['customers', 'Customers', '👥'],
-  ['quotes', 'Quotes', '📝'],
-  ['invoices', 'Invoices', '💷'],
-  ['reports', 'Reports & Slicers', '📊'],
-  ['gallery', 'Gallery Photos', '📷'],
-  ['reviews', 'Google Reviews', '⭐'],
-  ['settings', 'Settings & Bank', '⚙️'],
+const NAV_ITEMS = [
+  { type: 'item', id: 'calendar', label: 'Calendar', icon: '📅' },
+  { type: 'item', id: 'customers', label: 'Contacts', icon: '👥' },
+  { type: 'heading', label: 'Jobs' },
+  { type: 'item', id: 'bookings', label: 'Bookings', icon: '📋', badge: true },
+  { type: 'item', id: 'quotes', label: 'Quotes', icon: '📝' },
+  { type: 'item', id: 'invoices', label: 'Invoices', icon: '💷' },
+  { type: 'item', id: 'reports', label: 'Reports', icon: '📊', gap: true },
+  { type: 'heading', label: 'Website' },
+  { type: 'item', id: 'website', label: 'Edit Website', icon: '🎨' },
+  { type: 'item', id: 'gallery', label: 'Gallery', icon: '📷' },
+  { type: 'item', id: 'reviews', label: 'Google Reviews', icon: '⭐' },
+  { type: 'item', id: 'settings', label: 'Settings', icon: '⚙️' },
 ];
 
 const BURGER_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`;
 
 function getTabLabel(tab) {
-  const found = NAV.find(([id]) => id === tab);
-  return found ? found[1] : 'Dashboard';
+  if (tab === 'dashboard') return 'Overview';
+  const found = NAV_ITEMS.find(x => x.type === 'item' && x.id === tab);
+  return found ? found.label : 'Calendar';
 }
 
 function openDrawer() {
@@ -356,15 +447,17 @@ function openQuickAddModal() {
   openModal(
     'Quick Add',
     `<div class="quick-add-grid">
-      <button type="button" class="quick-add-tile" id="qa-job"><span>📋</span><strong>Add Job / Booking</strong><small>Schedule work or visit</small></button>
+      <button type="button" class="quick-add-tile" id="qa-job"><span>📋</span><strong>Book in a Job</strong><small>Schedule plastering work</small></button>
+      <button type="button" class="quick-add-tile" id="qa-viewing"><span>👀</span><strong>Book in a Viewing</strong><small>Quote visit date &amp; time</small></button>
       <button type="button" class="quick-add-tile" id="qa-quote"><span>📝</span><strong>New Quote</strong><small>With m&sup2; calc &amp; photos</small></button>
       <button type="button" class="quick-add-tile" id="qa-invoice"><span>💷</span><strong>New Invoice</strong><small>Numbered + bank details</small></button>
-      <button type="button" class="quick-add-tile" id="qa-contact"><span>📱</span><strong>Customer from Phone</strong><small>Import from contacts</small></button>
+      <button type="button" class="quick-add-tile" id="qa-contact" style="grid-column:1/-1"><span>📱</span><strong>Add Contact from Phone</strong><small>Import straight from your phone contacts</small></button>
     </div>`,
     `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Close</button>`,
     true
   );
-  document.getElementById('qa-job').onclick = () => { closeModal(); openManualBookingModal(); };
+  document.getElementById('qa-job').onclick = () => { closeModal(); openManualBookingModal(state.selectedDate); };
+  document.getElementById('qa-viewing').onclick = () => { closeModal(); openBookViewingModal(state.selectedDate); };
   document.getElementById('qa-quote').onclick = () => { closeModal(); openDocModal('quote'); };
   document.getElementById('qa-invoice').onclick = () => { closeModal(); openDocModal('invoice'); };
   document.getElementById('qa-contact').onclick = () => {
@@ -376,11 +469,16 @@ function openQuickAddModal() {
 }
 
 function renderShell() {
-  const navHtml = NAV.map(([id, label, icon]) => `
-    <button type="button" class="nav-item ${state.tab === id ? 'active' : ''}" data-tab="${id}">
-      <span class="nav-item-main"><span class="nav-ico" aria-hidden="true">${icon}</span><span>${label}</span></span>
-      ${id === 'bookings' ? '<span class="nav-badge" data-badge-new hidden>0</span>' : ''}
-    </button>`).join('');
+  const navHtml = NAV_ITEMS.map(entry => {
+    if (entry.type === 'heading') {
+      return `<div class="nav-section-heading">${esc(entry.label)}</div>`;
+    }
+    return `
+      <button type="button" class="nav-item ${state.tab === entry.id ? 'active' : ''} ${entry.gap ? 'nav-item-gap' : ''}" data-tab="${entry.id}">
+        <span class="nav-item-main"><span class="nav-ico" aria-hidden="true">${entry.icon}</span><span>${esc(entry.label)}</span></span>
+        ${entry.badge ? '<span class="nav-badge" data-badge-new hidden>0</span>' : ''}
+      </button>`;
+  }).join('');
 
   appEl.innerHTML = `
     <header class="mobile-topbar">
@@ -413,7 +511,7 @@ function renderShell() {
 
     <div class="shell">
       <aside class="sidebar">
-        <a href="#dashboard" class="side-brand" data-tab="dashboard">
+        <a href="#calendar" class="side-brand" data-tab="calendar">
           <img src="/assets/logo-sm.png" alt="Logo">
           <div><strong>John Kildunne</strong><small>Admin Portal</small></div>
         </a>
@@ -481,6 +579,7 @@ async function switchTab(tab) {
     else if (tab === 'quotes') await renderQuotes(main);
     else if (tab === 'invoices') await renderInvoices(main);
     else if (tab === 'reports') await renderReports(main);
+    else if (tab === 'website') await renderWebsiteEditor(main);
     else if (tab === 'gallery') await renderGallery(main);
     else if (tab === 'reviews') await renderReviews(main);
     else if (tab === 'settings') await renderSettings(main);
@@ -584,7 +683,7 @@ async function renderCalendar(main) {
     const shown = evs.slice(0, 3).map(ev => {
       const shortName = String(ev.customer_name || '').split(' ')[0];
       if (ev.kind === 'visit') {
-        return `<div class="cal-ev visit" title="Visit: ${esc(ev.customer_name)}">Visit: ${esc(shortName)}</div>`;
+        return `<div class="cal-ev visit" title="Viewing: ${esc(ev.customer_name)}">Viewing: ${esc(shortName)}</div>`;
       }
       const cls = ev.is_confirmed ? 'work-confirmed' : 'work-quoted';
       const label = ev.days_span > 1 ? `${shortName} (${ev.day_index}/${ev.days_span})` : shortName;
@@ -603,35 +702,18 @@ async function renderCalendar(main) {
   }).join('');
 
   main.innerHTML = `
-    <div class="page-head">
-      <div><h1>Work Calendar</h1><p>See every booked job, quote visit, and how much money is quoted for each day.</p></div>
-      <div class="head-actions">
-        <button class="btn btn-outline" id="cal-add-quote-btn">+ New Quote</button>
-        <button class="btn btn-primary" id="cal-add-job-btn">+ Schedule Job</button>
-      </div>
-    </div>
-
-    <div class="stats-grid">
-      <div class="stat-card gold"><small>Quoted This Month</small><strong>${money(data.month_quoted_total)}</strong><span>All scheduled work</span></div>
-      <div class="stat-card"><small>Confirmed Work</small><strong>${money(data.month_confirmed_total)}</strong><span>Accepted &amp; booked in</span></div>
-      <div class="stat-card"><small>Work Days</small><strong>${data.work_days_count}</strong><span>Days scheduled in ${esc(fmtMonthTitle(data.month).split(' ')[0])}</span></div>
-      <div class="stat-card"><small>Quote Visits</small><strong>${data.visit_count}</strong><span>Requested &amp; confirmed</span></div>
-    </div>
-
-    <div class="panel">
-      <div class="cal-toolbar">
+    <div class="panel cal-top-panel">
+      <div class="cal-toolbar cal-top-bar">
         <div class="cal-month-nav">
-          <button type="button" class="btn btn-outline btn-sm" id="cal-prev">&larr; Prev</button>
+          <button type="button" class="btn btn-outline btn-sm" id="cal-prev" aria-label="Previous month">&larr;</button>
           <h2 class="cal-month-title">${esc(fmtMonthTitle(data.month))}</h2>
-          <button type="button" class="btn btn-outline btn-sm" id="cal-next">Next &rarr;</button>
+          <button type="button" class="btn btn-outline btn-sm" id="cal-next" aria-label="Next month">&rarr;</button>
+          <button type="button" class="btn btn-outline btn-sm" id="cal-today">Today</button>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" id="cal-today">Today</button>
-      </div>
-      <div class="cal-legend">
-        <span><i class="cal-swatch confirmed"></i>Confirmed / Booked work</span>
-        <span><i class="cal-swatch quoted"></i>Quoted work (pending)</span>
-        <span><i class="cal-swatch visit"></i>Quote visit</span>
-        <span><strong style="color:var(--green-950)">£480</strong> = quoted for that day</span>
+        <div class="cal-quick-btns">
+          <button type="button" class="btn btn-green" id="cal-add-job-btn">+ Book Job</button>
+          <button type="button" class="btn btn-primary" id="cal-add-viewing-btn">+ Book Viewing</button>
+        </div>
       </div>
       <div class="cal-grid">
         ${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => `<div class="cal-dow">${d}</div>`).join('')}
@@ -639,7 +721,23 @@ async function renderCalendar(main) {
       </div>
     </div>
 
-    <div class="panel" id="cal-agenda"></div>`;
+    <div class="panel" id="cal-agenda"></div>
+
+    <div class="panel" style="padding:14px 16px">
+      <div class="cal-legend" style="margin-bottom:0">
+        <span><i class="cal-swatch confirmed"></i>Confirmed / Booked job</span>
+        <span><i class="cal-swatch quoted"></i>Quoted job (pending)</span>
+        <span><i class="cal-swatch visit"></i>Quote viewing</span>
+        <span><strong style="color:var(--green-950)">£480</strong> = quoted for that day</span>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card gold"><small>Quoted This Month</small><strong>${money(data.month_quoted_total)}</strong><span>All scheduled jobs</span></div>
+      <div class="stat-card"><small>Confirmed Work</small><strong>${money(data.month_confirmed_total)}</strong><span>Accepted &amp; booked in</span></div>
+      <div class="stat-card"><small>Work Days</small><strong>${data.work_days_count}</strong><span>Days scheduled in ${esc(fmtMonthTitle(data.month).split(' ')[0])}</span></div>
+      <div class="stat-card"><small>Viewings</small><strong>${data.visit_count}</strong><span>Requested &amp; booked</span></div>
+    </div>`;
 
   document.getElementById('cal-prev').onclick = () => { state.calendarMonth = shiftMonth(state.calendarMonth, -1); state.selectedDate = `${state.calendarMonth}-01`; renderCalendar(main); };
   document.getElementById('cal-next').onclick = () => { state.calendarMonth = shiftMonth(state.calendarMonth, 1); state.selectedDate = `${state.calendarMonth}-01`; renderCalendar(main); };
@@ -650,7 +748,7 @@ async function renderCalendar(main) {
     renderCalendar(main);
   };
   document.getElementById('cal-add-job-btn').onclick = () => openManualBookingModal(state.selectedDate);
-  document.getElementById('cal-add-quote-btn').onclick = () => openDocModal('quote', null, null, state.selectedDate);
+  document.getElementById('cal-add-viewing-btn').onclick = () => openBookViewingModal(state.selectedDate);
 
   main.querySelectorAll('.cal-cell[data-day]').forEach(btn => {
     btn.onclick = () => {
@@ -683,11 +781,11 @@ function renderDayAgenda() {
             <strong>${esc(ev.customer_name)}</strong>
             <span style="color:var(--ink-500);font-size:0.84rem"> &bull; ${esc(ev.ref)}</span>
             <div style="font-size:0.88rem;color:var(--green-900);font-weight:600;margin-top:2px">
-              ${isWork ? 'Work: ' : (ev.confirmed ? 'Confirmed Quote Visit: ' : 'Requested Quote Visit: ')}${esc(ev.job_title || ev.service_type || 'Plastering')}
+              ${isWork ? 'Job: ' : (ev.confirmed ? 'Booked Viewing: ' : 'Requested Viewing: ')}${esc(ev.job_title || ev.service_type || 'Plastering')}
             </div>
           </div>
           <div style="text-align:right">
-            <span class="pill ${isWork ? (ev.is_confirmed ? 'pill-paid' : 'pill-new') : (ev.confirmed ? 'pill-visit_booked' : 'pill-draft')}">${isWork ? esc(statusLabel(ev.status)) : (ev.confirmed ? 'Visit Booked' : 'Visit Requested')}</span>
+            <span class="pill ${isWork ? (ev.is_confirmed ? 'pill-paid' : 'pill-new') : (ev.confirmed ? 'pill-visit_booked' : 'pill-draft')}">${isWork ? esc(statusLabel(ev.status)) : (ev.confirmed ? 'Viewing Booked' : 'Viewing Requested')}</span>
             ${amtText ? `<div style="font-weight:800;font-size:0.88rem;color:var(--green-950);margin-top:4px">${esc(amtText)}</div>` : ''}
           </div>
         </div>
@@ -701,8 +799,10 @@ function renderDayAgenda() {
           ${ev.customer_phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(waLink(ev.customer_phone, `Hi ${ev.customer_name}, it's John Kildunne Plastering.`))}">WhatsApp</a>` : ''}
           ${mapUrl ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${esc(mapUrl)}">Directions</a>` : ''}
           ${ev.pdf_url ? `<a class="btn btn-outline btn-sm" href="${esc(ev.pdf_url)}" download>Quote PDF</a>` : ''}
+          ${!isWork && ev.booking_id ? `<button class="btn btn-green btn-sm" data-cal-writeq="${ev.booking_id}">Write Quote</button>` : ''}
+          ${!isWork && ev.booking_id ? `<button class="btn btn-primary btn-sm" data-cal-tojob="${ev.booking_id}">Book as Job</button>` : ''}
           ${ev.quote_id ? `<button class="btn btn-green btn-sm" data-cal-qedit="${ev.quote_id}">Edit Quote / Date</button>` : ''}
-          ${ev.booking_id ? `<button class="btn btn-primary btn-sm" data-cal-bedit="${ev.booking_id}">Edit Job / Date</button>` : ''}
+          ${ev.booking_id ? `<button class="btn btn-outline btn-sm" data-cal-bedit="${ev.booking_id}">Edit / Date</button>` : ''}
         </div>
       </div>`;
   }).join('');
@@ -711,16 +811,38 @@ function renderDayAgenda() {
     <div class="cal-agenda-head">
       <div>
         <h2 style="margin:0">${esc(fmtLongDate(day.date))}</h2>
-        <span style="font-size:0.86rem;color:var(--ink-500)">${day.work_count} work job(s) &bull; ${day.visit_count} quote visit(s)</span>
+        <span style="font-size:0.86rem;color:var(--ink-500)">${day.work_count} job(s) &bull; ${day.visit_count} viewing(s)</span>
       </div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <span class="day-money-badge">Quoted for this day: ${money(day.quoted_total)}</span>
-        <button type="button" class="btn btn-green btn-sm" id="agenda-add-btn">+ Add on This Day</button>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="day-money-badge">Quoted: ${money(day.quoted_total)}</span>
+        <button type="button" class="btn btn-green btn-sm" id="agenda-add-job-btn">+ Book Job</button>
+        <button type="button" class="btn btn-primary btn-sm" id="agenda-add-view-btn">+ Book Viewing</button>
       </div>
     </div>
-    ${evHtml ? `<div class="job-list">${evHtml}</div>` : '<div class="empty-state">Nothing scheduled on this day yet. Click <strong>+ Add on This Day</strong> to book in a job or quote visit.</div>'}`;
+    ${evHtml ? `<div class="job-list">${evHtml}</div>` : '<div class="empty-state">Nothing scheduled on this day yet. Tap <strong>+ Book Job</strong> or <strong>+ Book Viewing</strong> above.</div>'}`;
 
-  document.getElementById('agenda-add-btn').onclick = () => openManualBookingModal(day.date);
+  document.getElementById('agenda-add-job-btn').onclick = () => openManualBookingModal(day.date);
+  document.getElementById('agenda-add-view-btn').onclick = () => openBookViewingModal(day.date);
+
+  el.querySelectorAll('[data-cal-writeq]').forEach(btn => {
+    btn.onclick = async () => {
+      const bData = await api('admin/bookings?status=all');
+      state.bookings = bData.bookings || [];
+      const found = state.bookings.find(x => x.id === Number(btn.dataset.calWriteq));
+      if (found) openDocModal('quote', null, found, day.date);
+    };
+  });
+  el.querySelectorAll('[data-cal-tojob]').forEach(btn => {
+    btn.onclick = async () => {
+      const bData = await api('admin/bookings?status=all');
+      state.bookings = bData.bookings || [];
+      const found = state.bookings.find(x => x.id === Number(btn.dataset.calTojob));
+      if (found) {
+        const cloned = { ...found, status: 'booked', work_date: found.work_date || day.date };
+        openEditBookingModal(cloned, () => renderCalendar(document.getElementById('main-content')));
+      }
+    };
+  });
   el.querySelectorAll('[data-cal-qedit]').forEach(btn => {
     btn.onclick = async () => {
       const qData = await api('admin/quotes');
@@ -936,7 +1058,7 @@ async function renderCustomers(main) {
 
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Customers</h1><p>Search, sort, and filter every customer contact, or import straight from your phone.</p></div>
+      <div><h1>Contacts</h1><p>Search, sort, and filter every customer contact, or import straight from your phone.</p></div>
       <div class="head-actions">
         <button class="btn btn-primary" id="cust-phone-btn">+ Add from Phone Contacts</button>
         <button class="btn btn-green" id="cust-new-btn">+ New Customer</button>
@@ -1248,11 +1370,12 @@ function bindBookingCardActions(container, onRefresh) {
 
 async function openManualBookingModal(prefillWorkDate = '', prefillCustomer = null) {
   await ensureCustomersLoaded();
+  const defWork = prefillWorkDate || state.selectedDate || '';
   openModal(
-    'Add Manual Job / Phone Enquiry',
+    'Book in a Job',
     `<div class="picker-bar">
       <select id="mb-cust-pick" style="flex:1;min-width:0;padding:7px 8px;border:1px solid var(--plaster-300);border-radius:6px;font-size:0.86rem">
-        <option value="">Pick saved customer…</option>
+        <option value="">Pick saved contact…</option>
         ${state.customers.map(c => `<option value="${c.id}">${esc(c.name)}${c.postcode ? ' (' + esc(c.postcode) + ')' : ''}</option>`).join('')}
       </select>
       <button type="button" class="btn btn-outline btn-sm" id="mb-phone-pick">&#128241; Phone Contacts</button>
@@ -1271,15 +1394,15 @@ async function openManualBookingModal(prefillWorkDate = '', prefillCustomer = nu
       <div class="field"><label>Quoted Amount (£)</label><input id="mb-quoted" type="number" step="0.01" placeholder="e.g. 480"></div>
     </div>
     <div class="form-row">
-      <div class="field"><label>Work Start Date (calendar)</label><input id="mb-work-date" type="date" value="${esc(prefillWorkDate)}"></div>
-      <div class="field"><label>Work End Date (optional)</label><input id="mb-work-end" type="date" value="${esc(prefillWorkDate)}"></div>
+      <div class="field"><label>Work Start Date (calendar)</label><input id="mb-work-date" type="date" value="${esc(defWork)}"></div>
+      <div class="field"><label>Work End Date (optional)</label><input id="mb-work-end" type="date" value="${esc(defWork)}"></div>
     </div>
     <div class="form-row">
-      <div class="field"><label>Quote Visit Date (optional)</label><input id="mb-visit-date" type="date"></div>
-      <div class="field"><label>Visit Time / Note</label><input id="mb-visit" placeholder="e.g. Friday 10am"></div>
+      <div class="field"><label>Viewing Date (optional)</label><input id="mb-visit-date" type="date"></div>
+      <div class="field"><label>Viewing Time / Note</label><input id="mb-visit" placeholder="e.g. Friday 10am"></div>
     </div>
     <div class="field"><label>Job Description</label><textarea id="mb-desc" rows="2"></textarea></div>`,
-    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="mb-save">Save Job</button>`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-green" id="mb-save">Book Job</button>`,
     true
   );
   const fillCust = c => {
@@ -1313,11 +1436,103 @@ async function openManualBookingModal(prefillWorkDate = '', prefillCustomer = nu
           visit_date: visitDate,
           confirmed_visit: document.getElementById('mb-visit').value,
           description: document.getElementById('mb-desc').value,
-          status: workDate ? 'booked' : (visitDate || document.getElementById('mb-visit').value ? 'visit_booked' : 'new'),
+          status: workDate ? 'booked' : (visitDate || document.getElementById('mb-visit').value ? 'visit_booked' : 'booked'),
         },
       });
       closeModal();
-      toast('Job added!');
+      toast('Job booked onto calendar!');
+      switchTab(state.tab);
+    } catch (e) { toast(e.message); }
+  };
+}
+
+async function openBookViewingModal(prefillDate = '', prefillCustomer = null) {
+  await ensureCustomersLoaded();
+  const defDate = prefillDate || state.selectedDate || new Date().toISOString().slice(0, 10);
+  const TIMES = ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM', '06:00 PM', 'Flexible'];
+  const SERVICES = ['Skimming & Re-Skimming', 'Artex Ceiling Overboarding', 'Plasterboarding & Dry Lining', 'External Rendering', 'Full Renovation', 'Patch Repair & Bonding', 'Not Sure — Need Advice'];
+
+  openModal(
+    'Book in a Viewing',
+    `<div class="picker-bar">
+      <select id="vw-cust-pick" style="flex:1;min-width:0;padding:7px 8px;border:1px solid var(--plaster-300);border-radius:6px;font-size:0.86rem">
+        <option value="">Pick saved contact…</option>
+        ${state.customers.map(c => `<option value="${c.id}">${esc(c.name)}${c.postcode ? ' (' + esc(c.postcode) + ')' : ''}</option>`).join('')}
+      </select>
+      <button type="button" class="btn btn-outline btn-sm" id="vw-phone-pick">&#128241; Phone Contacts</button>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>Customer Name *</label><input id="vw-name" value="${esc(prefillCustomer?.name || '')}" required></div>
+      <div class="field"><label>Phone</label><input id="vw-phone" type="tel" value="${esc(prefillCustomer?.phone || '')}"></div>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>Email</label><input id="vw-email" type="email" value="${esc(prefillCustomer?.email || '')}"></div>
+      <div class="field"><label>Postcode</label><input id="vw-post" value="${esc(prefillCustomer?.postcode || '')}"></div>
+    </div>
+    <div class="field"><label>Address</label><input id="vw-addr" value="${esc(prefillCustomer?.address || '')}"></div>
+    <div class="form-row">
+      <div class="field"><label>Viewing Date *</label><input id="vw-date" type="date" value="${esc(defDate)}" required></div>
+      <div class="field"><label>Viewing Time</label>
+        <select id="vw-time">${TIMES.map(t => `<option value="${t}" ${t === '10:00 AM' ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>Type of Work</label>
+        <select id="vw-service">${SERVICES.map(s => `<option>${esc(s)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label>Time / Access Note (optional)</label><input id="vw-note-time" placeholder="e.g. Ring bell / side gate"></div>
+    </div>
+    <div class="field"><label>Notes</label><textarea id="vw-desc" rows="2" placeholder="What does the customer want looked at?"></textarea></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;font-weight:600;cursor:pointer">
+      <input type="checkbox" id="vw-email-confirm"> Email customer to confirm this viewing
+    </label>`,
+    `<button class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button><button class="btn btn-primary" id="vw-save">Book Viewing</button>`,
+    true
+  );
+
+  const fillCust = c => {
+    if (!c) return;
+    document.getElementById('vw-name').value = c.name || '';
+    document.getElementById('vw-phone').value = c.phone || '';
+    document.getElementById('vw-email').value = c.email || '';
+    document.getElementById('vw-post').value = c.postcode || '';
+    document.getElementById('vw-addr').value = c.address || '';
+  };
+  document.getElementById('vw-cust-pick').onchange = e => {
+    fillCust(state.customers.find(x => x.id === Number(e.target.value)));
+  };
+  document.getElementById('vw-phone-pick').onclick = () => pickPhoneContact(c => { fillCust(c); toast('Loaded from phone contacts!'); });
+
+  document.getElementById('vw-save').onclick = async () => {
+    const vDate = document.getElementById('vw-date').value;
+    const vTime = document.getElementById('vw-time').value;
+    const extraTime = document.getElementById('vw-note-time').value.trim();
+    if (!document.getElementById('vw-name').value.trim()) return toast('Customer name is required.');
+    if (!vDate) return toast('Pick a viewing date.');
+    const confirmedLabel = `${fmtLongDate(vDate)} at ${vTime}${extraTime ? ' (' + extraTime + ')' : ''}`;
+    try {
+      const res = await api('admin/bookings', {
+        method: 'POST',
+        body: {
+          customer_name: document.getElementById('vw-name').value.trim(),
+          phone: document.getElementById('vw-phone').value.trim(),
+          email: document.getElementById('vw-email').value.trim(),
+          postcode: document.getElementById('vw-post').value.trim(),
+          address: document.getElementById('vw-addr').value.trim(),
+          service_type: document.getElementById('vw-service').value,
+          visit_date: vDate,
+          preferred_date: vDate,
+          preferred_slot: vTime,
+          confirmed_visit: confirmedLabel,
+          description: document.getElementById('vw-desc').value.trim(),
+          status: 'visit_booked',
+          send_visit_email: !!document.getElementById('vw-email-confirm').checked,
+        },
+      });
+      closeModal();
+      state.selectedDate = vDate;
+      state.calendarMonth = vDate.slice(0, 7);
+      toast(res.mail ? (res.mail.ok ? 'Viewing booked & email sent!' : 'Viewing booked (email note: ' + res.mail.message + ')') : 'Viewing booked onto calendar!');
       switchTab(state.tab);
     } catch (e) { toast(e.message); }
   };
@@ -2298,6 +2513,226 @@ async function renderReports(main, useCache = false) {
   drawResults();
 }
 
+/* ---------- 4c. Website Editor (Reorder, Show/Hide, Edit Copy/Services/FAQs) ---------- */
+
+async function renderWebsiteEditor(main) {
+  const res = await api('admin/website');
+  const content = JSON.parse(JSON.stringify(res.content));
+  state.websiteData = content;
+
+  const draw = () => {
+    const sectionsHtml = (content.sections || []).map((sec, idx) => `
+      <div class="site-sec-row">
+        <div class="site-sec-info">
+          <span class="pill ${sec.visible ? 'pill-paid' : 'pill-draft'}">${sec.visible ? 'Shown' : 'Hidden'}</span>
+          <strong>${esc(sec.label)}</strong>
+        </div>
+        <div class="site-sec-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-sec-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">&uarr;</button>
+          <button type="button" class="btn btn-outline btn-sm" data-sec-dn="${idx}" ${idx === content.sections.length - 1 ? 'disabled' : ''} aria-label="Move down">&darr;</button>
+          <button type="button" class="btn ${sec.visible ? 'btn-outline' : 'btn-green'} btn-sm" data-sec-tog="${idx}">${sec.visible ? 'Hide' : 'Show'}</button>
+        </div>
+      </div>`).join('');
+
+    const servicesHtml = (content.services || []).map((sv, idx) => `
+      <div class="site-edit-card">
+        <div class="site-edit-card-head">
+          <strong>Service ${idx + 1}</strong>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="btn btn-outline btn-sm" data-sv-up="${idx}" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
+            <button type="button" class="btn btn-outline btn-sm" data-sv-dn="${idx}" ${idx === content.services.length - 1 ? 'disabled' : ''}>&darr;</button>
+            <button type="button" class="btn btn-danger btn-sm" data-sv-del="${idx}">Remove</button>
+          </div>
+        </div>
+        <div class="field"><label>Title</label><input data-sv-title="${idx}" value="${esc(sv.title)}"></div>
+        <div class="field" style="margin-bottom:0"><label>Description</label><textarea rows="2" data-sv-desc="${idx}">${esc(sv.description)}</textarea></div>
+      </div>`).join('');
+
+    const faqsHtml = (content.faqs || []).map((fq, idx) => `
+      <div class="site-edit-card">
+        <div class="site-edit-card-head">
+          <strong>FAQ ${idx + 1}</strong>
+          <button type="button" class="btn btn-danger btn-sm" data-fq-del="${idx}">Remove</button>
+        </div>
+        <div class="field"><label>Question</label><input data-fq-q="${idx}" value="${esc(fq.q)}"></div>
+        <div class="field" style="margin-bottom:0"><label>Answer</label><textarea rows="2" data-fq-a="${idx}">${esc(fq.a)}</textarea></div>
+      </div>`).join('');
+
+    main.innerHTML = `
+      <div class="page-head">
+        <div><h1>Edit Website</h1><p>Rearrange sections, hide or show blocks, post an announcement banner, and update your wording live.</p></div>
+        <div class="head-actions">
+          <a href="/" target="_blank" rel="noopener" class="btn btn-outline">Open Live Website &#8599;</a>
+          <button type="button" class="btn btn-green" id="we-save-top">Save Changes</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Page Sections Order &amp; Visibility</h2>
+        <p style="font-size:0.86rem;color:var(--ink-500);margin-top:0">Tap &uarr; or &darr; to move sections up or down the homepage and menu, or hide any section temporarily.</p>
+        <div class="site-sec-list">${sectionsHtml}</div>
+      </div>
+
+      <div class="panel">
+        <h2>Top Announcement Banner</h2>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:0.9rem;margin-bottom:10px;cursor:pointer">
+          <input type="checkbox" id="we-ann-on" ${content.announcement_enabled ? 'checked' : ''}> Show gold banner at top of website
+        </label>
+        <div class="field" style="margin-bottom:0"><label>Banner Message</label><input id="we-ann-txt" placeholder="e.g. Now booking March &amp; April plastering slots — free quotes!" value="${esc(content.announcement_text || '')}"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Hero Banner (Top of Site)</h2>
+        <div class="field"><label>Eyebrow Line</label><input id="we-hero-eye" value="${esc(content.hero?.eyebrow || '')}"></div>
+        <div class="field"><label>Main Headline</label><input id="we-hero-head" value="${esc(content.hero?.headline || '')}"></div>
+        <div class="field"><label>Intro Paragraph</label><textarea id="we-hero-lead" rows="3">${esc(content.hero?.lead || '')}</textarea></div>
+        <div class="form-row">
+          <div class="field"><label>Main Button Text</label><input id="we-hero-cta" value="${esc(content.hero?.cta_primary || '')}"></div>
+          <label style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.9rem;cursor:pointer;margin-top:18px">
+            <input type="checkbox" id="we-hero-call" ${content.hero?.show_call_btn !== false ? 'checked' : ''}> Show &ldquo;Call John&rdquo; button
+          </label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>About John Section</h2>
+        <div class="field"><label>Section Heading</label><input id="we-about-head" value="${esc(content.about?.heading || '')}"></div>
+        <div class="form-row">
+          <div class="field"><label>Crest Card Title</label><input id="we-about-bt" value="${esc(content.about?.badge_title || '')}"></div>
+          <div class="field"><label>Crest Card Text</label><input id="we-about-bx" value="${esc(content.about?.badge_text || '')}"></div>
+        </div>
+        <div class="field"><label>Paragraph 1</label><textarea id="we-about-p1" rows="3">${esc(content.about?.para1 || '')}</textarea></div>
+        <div class="field" style="margin-bottom:0"><label>Paragraph 2</label><textarea id="we-about-p2" rows="3">${esc(content.about?.para2 || '')}</textarea></div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <h2 style="margin:0">Services Cards (${(content.services || []).length})</h2>
+          <button type="button" class="btn btn-outline btn-sm" id="we-add-svc">+ Add Service</button>
+        </div>
+        <div class="site-edit-list">${servicesHtml}</div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <h2 style="margin:0">FAQs (${(content.faqs || []).length})</h2>
+          <button type="button" class="btn btn-outline btn-sm" id="we-add-faq">+ Add FAQ</button>
+        </div>
+        <div class="site-edit-list">${faqsHtml}</div>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-green" id="we-save-btn" style="padding:12px 24px;font-size:1rem">Save Website Changes</button>
+        <a href="/" target="_blank" rel="noopener" class="btn btn-outline">Open Live Website &#8599;</a>
+        <button type="button" class="btn btn-danger" id="we-reset-btn" style="margin-left:auto">Reset to Defaults</button>
+      </div>`;
+
+    const syncInputsToContent = () => {
+      content.announcement_enabled = !!document.getElementById('we-ann-on')?.checked;
+      content.announcement_text = document.getElementById('we-ann-txt')?.value || '';
+      content.hero.eyebrow = document.getElementById('we-hero-eye')?.value || '';
+      content.hero.headline = document.getElementById('we-hero-head')?.value || '';
+      content.hero.lead = document.getElementById('we-hero-lead')?.value || '';
+      content.hero.cta_primary = document.getElementById('we-hero-cta')?.value || '';
+      content.hero.show_call_btn = !!document.getElementById('we-hero-call')?.checked;
+      content.about.heading = document.getElementById('we-about-head')?.value || '';
+      content.about.badge_title = document.getElementById('we-about-bt')?.value || '';
+      content.about.badge_text = document.getElementById('we-about-bx')?.value || '';
+      content.about.para1 = document.getElementById('we-about-p1')?.value || '';
+      content.about.para2 = document.getElementById('we-about-p2')?.value || '';
+      main.querySelectorAll('[data-sv-title]').forEach(el => {
+        const i = Number(el.dataset.svTitle);
+        if (content.services[i]) {
+          content.services[i].title = el.value;
+          content.services[i].service_value = el.value;
+        }
+      });
+      main.querySelectorAll('[data-sv-desc]').forEach(el => {
+        const i = Number(el.dataset.svDesc);
+        if (content.services[i]) content.services[i].description = el.value;
+      });
+      main.querySelectorAll('[data-fq-q]').forEach(el => {
+        const i = Number(el.dataset.fqQ);
+        if (content.faqs[i]) content.faqs[i].q = el.value;
+      });
+      main.querySelectorAll('[data-fq-a]').forEach(el => {
+        const i = Number(el.dataset.fqA);
+        if (content.faqs[i]) content.faqs[i].a = el.value;
+      });
+    };
+
+    const save = async () => {
+      syncInputsToContent();
+      try {
+        await api('admin/website', { method: 'POST', body: content });
+        toast('Website updated live!');
+      } catch (e) { toast(e.message); }
+    };
+
+    document.getElementById('we-save-top').onclick = save;
+    document.getElementById('we-save-btn').onclick = save;
+    document.getElementById('we-reset-btn').onclick = async () => {
+      if (!confirm('Reset all website wording and section order back to defaults?')) return;
+      try {
+        const r = await api('admin/website/reset', { method: 'POST' });
+        Object.assign(content, JSON.parse(JSON.stringify(r.content)));
+        draw();
+        toast('Website reset to defaults.');
+      } catch (e) { toast(e.message); }
+    };
+
+    const swap = (arr, i, j) => { const t = arr[i]; arr[i] = arr[j]; arr[j] = t; };
+    main.querySelectorAll('[data-sec-up]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      const i = Number(b.dataset.secUp);
+      if (i > 0) { swap(content.sections, i, i - 1); draw(); }
+    });
+    main.querySelectorAll('[data-sec-dn]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      const i = Number(b.dataset.secDn);
+      if (i < content.sections.length - 1) { swap(content.sections, i, i + 1); draw(); }
+    });
+    main.querySelectorAll('[data-sec-tog]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      const i = Number(b.dataset.secTog);
+      content.sections[i].visible = !content.sections[i].visible;
+      draw();
+    });
+    main.querySelectorAll('[data-sv-up]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      const i = Number(b.dataset.svUp);
+      if (i > 0) { swap(content.services, i, i - 1); draw(); }
+    });
+    main.querySelectorAll('[data-sv-dn]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      const i = Number(b.dataset.svDn);
+      if (i < content.services.length - 1) { swap(content.services, i, i + 1); draw(); }
+    });
+    main.querySelectorAll('[data-sv-del]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      content.services.splice(Number(b.dataset.svDel), 1);
+      draw();
+    });
+    document.getElementById('we-add-svc').onclick = () => {
+      syncInputsToContent();
+      content.services.push({ title: 'New Service', description: 'Describe what is included.', service_value: 'New Service' });
+      draw();
+    };
+    main.querySelectorAll('[data-fq-del]').forEach(b => b.onclick = () => {
+      syncInputsToContent();
+      content.faqs.splice(Number(b.dataset.fqDel), 1);
+      draw();
+    });
+    document.getElementById('we-add-faq').onclick = () => {
+      syncInputsToContent();
+      content.faqs.push({ q: 'New question?', a: 'Helpful answer here.' });
+      draw();
+    };
+  };
+
+  draw();
+}
+
 /* ---------- 5. Gallery Photos (Upload, Google Sync, Hide, DELETE) ---------- */
 
 async function renderGallery(main) {
@@ -2513,27 +2948,162 @@ async function renderReviews(main) {
 
 /* ---------- 7. Settings, Bank, Email/SMTP, Google & SEO ---------- */
 
+function showRecoveryCodesModal(codes, title = 'Save Your Recovery Codes') {
+  const joined = (codes || []).join('\n');
+  openModal(
+    title,
+    `<p style="margin-top:0;font-size:0.9rem;color:var(--ink-700)">Store these <strong>8 one-time recovery codes</strong> somewhere safe (e.g. printed or in your notes app). If you ever lose your phone, any single code lets you sign back in.</p>
+     <div class="recovery-grid">${(codes || []).map(c => `<code class="recovery-code">${esc(c)}</code>`).join('')}</div>
+     <button type="button" class="btn btn-outline" id="rec-copy-btn" style="width:100%;margin-top:12px">Copy All 8 Recovery Codes</button>`,
+    `<button type="button" class="btn btn-green" onclick="modalRoot.innerHTML=''">I Have Saved Them</button>`,
+    true
+  );
+  document.getElementById('rec-copy-btn').onclick = () => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(joined).then(() => toast('Recovery codes copied!'));
+    } else {
+      toast('Long-press the codes to copy them.');
+    }
+  };
+}
+
+async function openMfaSetupModal(provider, onDone) {
+  const appLabel = provider === 'microsoft' ? 'Microsoft Authenticator' : 'Google Authenticator';
+  try {
+    const setup = await api('admin/mfa/setup', { method: 'POST', body: { provider } });
+    openModal(
+      `Set up ${appLabel}`,
+      `<p style="margin-top:0;font-size:0.9rem;color:var(--ink-700)">
+        <strong>Option 1 (same phone):</strong> tap the button below to open <strong>${esc(appLabel)}</strong> automatically.<br>
+        <strong>Option 2 (second device):</strong> scan this QR code inside ${esc(appLabel)}.
+      </p>
+      <div class="mfa-qr-wrap">${setup.qr_svg}</div>
+      <a class="btn btn-primary" href="${esc(setup.otpauth_uri)}" style="width:100%;margin-bottom:10px">Open in ${esc(appLabel)}</a>
+      <div class="mfa-secret-box">
+        <div>
+          <small style="display:block;color:var(--ink-500);font-weight:700;text-transform:uppercase;font-size:0.7rem">Manual Setup Key</small>
+          <code>${esc(setup.formatted_secret)}</code>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="mfa-copy-key">Copy</button>
+      </div>
+      <div class="field" style="margin-top:14px;margin-bottom:0">
+        <label for="mfa-setup-code">Enter the 6-digit code shown in ${esc(appLabel)}</label>
+        <input type="text" id="mfa-setup-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" style="font-size:1.3rem;letter-spacing:0.2em;text-align:center;font-weight:700">
+      </div>
+      <div id="mfa-setup-err" style="color:var(--danger);font-size:0.85rem;font-weight:600;margin-top:8px"></div>`,
+      `<button type="button" class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
+       <button type="button" class="btn btn-green" id="mfa-enable-confirm">Verify &amp; Enable MFA</button>`,
+      true
+    );
+    document.getElementById('mfa-copy-key').onclick = () => {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(setup.secret).then(() => toast('Setup key copied!'));
+      } else {
+        toast('Select and copy the key manually.');
+      }
+    };
+    document.getElementById('mfa-enable-confirm').onclick = async () => {
+      const errEl = document.getElementById('mfa-setup-err');
+      errEl.textContent = '';
+      try {
+        const res = await api('admin/mfa/enable', {
+          method: 'POST',
+          body: { code: document.getElementById('mfa-setup-code').value.trim() },
+        });
+        toast(`Two-factor authentication enabled (${appLabel})!`);
+        showRecoveryCodesModal(res.recovery_codes, `${appLabel} Enabled — Save Recovery Codes`);
+        if (onDone) onDone();
+      } catch (e) {
+        errEl.textContent = e.message;
+      }
+    };
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function openMfaConfirmModal(title, desc, endpoint, onSuccess) {
+  openModal(
+    title,
+    `<p style="margin-top:0;font-size:0.9rem;color:var(--ink-700)">${esc(desc)}</p>
+     <div class="field"><label>6-Digit Authenticator Code</label><input id="mc-code" inputmode="numeric" placeholder="123456"></div>
+     <div class="field" style="margin-bottom:0"><label>Or Current Password</label><input id="mc-pass" type="password" autocomplete="current-password" placeholder="Optional if using code above"></div>
+     <div id="mc-err" style="color:var(--danger);font-size:0.85rem;font-weight:600;margin-top:8px"></div>`,
+    `<button type="button" class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
+     <button type="button" class="btn btn-danger" id="mc-go">Confirm</button>`,
+    true
+  );
+  document.getElementById('mc-go').onclick = async () => {
+    const errEl = document.getElementById('mc-err');
+    errEl.textContent = '';
+    try {
+      const res = await api(endpoint, {
+        method: 'POST',
+        body: {
+          code: document.getElementById('mc-code').value.trim(),
+          password: document.getElementById('mc-pass').value,
+        },
+      });
+      closeModal();
+      onSuccess(res);
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
+  };
+}
+
 async function renderSettings(main) {
-  const data = await api('admin/settings');
+  const [data, mfa] = await Promise.all([
+    api('admin/settings'),
+    api('admin/mfa/status').catch(() => ({ mfa_enabled: false, mfa_provider: '', recovery_remaining: 0, trusted_devices: 0 })),
+  ]);
   state.settingsData = data;
+  state.mfaStatus = mfa;
   const s = data.settings;
+  const mfaLabel = mfa.mfa_provider === 'microsoft'
+    ? 'Microsoft Authenticator'
+    : (mfa.mfa_provider === 'google' ? 'Google Authenticator' : 'Authenticator App');
 
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Settings, Bank Details &amp; SEO</h1><p>Configure invoice bank details, Gmail/SMTP email sending, Google Places sync, Search Console, and your price list.</p></div>
+      <div><h1>Settings</h1><p>Security (MFA &amp; Google Sign-In), invoice bank details, email sending, Google sync, and SEO.</p></div>
       <div class="head-actions"><a class="btn btn-outline" href="/api/admin/backup">Download JSON Backup</a></div>
     </div>
 
     <div class="apk-card">
       <div>
-        <h2>${isAndroidApp() ? `John&rsquo;s Android App (v${esc(typeof window.JKPAndroid.getAppVersion === 'function' ? window.JKPAndroid.getAppVersion() : '1.1.0')} Installed)` : 'John&rsquo;s Android App (APK)'}</h2>
+        <h2>${isAndroidApp() ? `John&rsquo;s Android App (v${esc(typeof window.JKPAndroid.getAppVersion === 'function' ? window.JKPAndroid.getAppVersion() : '1.2.0')} Installed)` : 'John&rsquo;s Android App (APK)'}</h2>
         <p>${isAndroidApp()
-          ? 'You are running the standalone Android app with <strong>Google Sign-In</strong>, <strong>Phone Contacts</strong> import, <strong>Before &amp; After job photos</strong>, numbered invoices with bank details, <strong>Reports &amp; Slicers</strong>, and WhatsApp PDF sharing.'
-          : 'Install the dedicated Android app on John&rsquo;s phone for one-tap <strong>Google Sign-In</strong>, importing customers straight from <strong>Phone Contacts</strong>, snapping <strong>Before &amp; After job photos</strong>, sending numbered invoices with bank details, <strong>Reports &amp; Slicers</strong>, and sharing PDFs straight to WhatsApp.'}</p>
+          ? 'You are running the standalone Android app with <strong>Google Sign-In</strong>, <strong>MFA (Google/Microsoft)</strong>, <strong>Phone Contacts</strong> import, <strong>Before &amp; After job photos</strong>, numbered invoices, <strong>Reports</strong>, and <strong>Edit Website</strong>.'
+          : 'Install the dedicated Android app on John&rsquo;s phone for one-tap <strong>Google Sign-In</strong>, <strong>MFA (Google/Microsoft)</strong>, <strong>Phone Contacts</strong> import, <strong>Before &amp; After job photos</strong>, numbered invoices, <strong>Reports</strong>, and <strong>Edit Website</strong>.'}</p>
       </div>
       <div class="apk-card-actions">
         <a class="btn btn-primary" href="https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk" target="_blank" rel="noopener">${isAndroidApp() ? 'Check for App Update' : 'Download Android APK'}</a>
       </div>
+    </div>
+
+    <div class="panel" id="mfa-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h2 style="margin:0">Two-Factor Authentication (MFA)</h2>
+        <span class="pill ${mfa.mfa_enabled ? 'pill-paid' : 'pill-draft'}">${mfa.mfa_enabled ? 'Enabled ✓' : 'Not Enabled'}</span>
+      </div>
+      ${mfa.mfa_enabled ? `
+        <p style="font-size:0.9rem;color:var(--ink-700);margin-top:0">
+          Protected with <strong>${esc(mfaLabel)}</strong> (compatible with both Google &amp; Microsoft Authenticator).<br>
+          Recovery codes remaining: <strong>${mfa.recovery_remaining}</strong> &bull; Trusted devices (30-day): <strong>${mfa.trusted_devices}</strong>
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-outline btn-sm" id="mfa-regen-btn">Regenerate Recovery Codes</button>
+          <button type="button" class="btn btn-outline btn-sm" id="mfa-revoke-btn">Sign Out Trusted Devices</button>
+          <button type="button" class="btn btn-danger btn-sm" id="mfa-disable-btn">Disable MFA</button>
+        </div>` : `
+        <p style="font-size:0.9rem;color:var(--ink-700);margin-top:0">
+          Add an extra 6-digit security code check on sign-in using either <strong>Google Authenticator</strong> or <strong>Microsoft Authenticator</strong> (works alongside both Google Sign-In and password login).
+        </p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="button" class="btn btn-green" id="mfa-setup-google">Set up with Google Authenticator</button>
+          <button type="button" class="btn btn-primary" id="mfa-setup-ms">Set up with Microsoft Authenticator</button>
+        </div>`}
     </div>
 
     <form id="settings-form">
@@ -2644,6 +3214,39 @@ async function renderSettings(main) {
         <button type="submit" class="btn btn-outline">Update Password</button>
       </form>
     </div>`;
+
+  document.getElementById('mfa-setup-google')?.addEventListener('click', () => openMfaSetupModal('google', () => renderSettings(main)));
+  document.getElementById('mfa-setup-ms')?.addEventListener('click', () => openMfaSetupModal('microsoft', () => renderSettings(main)));
+  document.getElementById('mfa-regen-btn')?.addEventListener('click', () => {
+    openMfaConfirmModal(
+      'Regenerate Recovery Codes',
+      'This replaces your old recovery codes with 8 new ones. Confirm with a 6-digit code or your password.',
+      'admin/mfa/recovery',
+      res => {
+        showRecoveryCodesModal(res.recovery_codes, 'Your New Recovery Codes');
+        renderSettings(main);
+      }
+    );
+  });
+  document.getElementById('mfa-revoke-btn')?.addEventListener('click', async () => {
+    if (!confirm('Sign out all 30-day trusted devices? You will need your Authenticator code next time you sign in.')) return;
+    try {
+      await api('admin/mfa/revoke-devices', { method: 'POST' });
+      toast('All trusted devices cleared!');
+      renderSettings(main);
+    } catch (e) { toast(e.message); }
+  });
+  document.getElementById('mfa-disable-btn')?.addEventListener('click', () => {
+    openMfaConfirmModal(
+      'Disable Two-Factor Authentication',
+      'Enter your 6-digit Authenticator code or current password to turn off MFA.',
+      'admin/mfa/disable',
+      () => {
+        toast('Two-factor authentication disabled.');
+        renderSettings(main);
+      }
+    );
+  });
 
   document.getElementById('copy-redirect-btn')?.addEventListener('click', () => {
     const inp = document.getElementById('oauth-redirect-uri');

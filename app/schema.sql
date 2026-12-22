@@ -6,12 +6,26 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 CREATE TABLE IF NOT EXISTS admins (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    name          TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    created_at    TEXT NOT NULL,
-    last_login_at TEXT
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    email             TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name              TEXT NOT NULL,
+    password_hash     TEXT NOT NULL,
+    mfa_enabled       INTEGER NOT NULL DEFAULT 0,
+    mfa_secret        TEXT NOT NULL DEFAULT '',
+    mfa_provider      TEXT NOT NULL DEFAULT '',
+    mfa_recovery_json TEXT NOT NULL DEFAULT '[]',
+    mfa_enabled_at    TEXT,
+    created_at        TEXT NOT NULL,
+    last_login_at     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mfa_trusted_devices (
+    token_hash TEXT PRIMARY KEY,
+    admin_id   INTEGER NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS login_attempts (

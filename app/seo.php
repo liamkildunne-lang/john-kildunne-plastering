@@ -3,32 +3,23 @@ declare(strict_types=1);
 
 function get_faqs(): array
 {
-    return [
-        [
-            'q' => 'How long does new plaster take to dry before I can paint?',
-            'a' => 'A fresh skim coat over plasterboard or previously painted walls normally turns from dark pink to uniform light matte pink within 5 to 7 days in a well-ventilated room. Always apply a diluted mist coat (roughly 70% matte emulsion to 30% clean water) before your final coats so the paint bonds cleanly.',
-        ],
-        [
-            'q' => 'Can you cover old Artex or textured ceilings?',
-            'a' => 'Yes — overboarding or bonding and skimming over Artex is one of our most popular jobs in Thelwall and Warrington. It gives you a crisp, modern, glass-smooth ceiling without messy stripping.',
-        ],
-        [
-            'q' => 'How tidy is the work and do you protect floors and stairs?',
-            'a' => 'We pride ourselves on leaving every home clean and tidy. Carpets, wood floors, stairs, handrails, kitchen units, and door frames are fully covered with dust sheets and protective tape before mixing begins, and we clean up thoroughly at the end of each day.',
-        ],
-        [
-            'q' => 'How does booking a quote work?',
-            'a' => 'Just fill in the short booking form on this page with your postcode, what needs doing, and a preferred visit date — or ring John directly on 07832 109650. You can even attach a couple of photos from your phone. John will pop round, inspect the walls or ceilings, and send a clear, no-obligation written quote.',
-        ],
-        [
-            'q' => 'Which areas around Thelwall do you cover?',
-            'a' => 'Based right in Thelwall (WA4), we cover Grappenhall, Latchford, Stockton Heath, Appleton, Walton, Lymm, Woolston, Birchwood, Padgate, Great Sankey, wider Warrington, Knutsford, and Altrincham.',
-        ],
-        [
-            'q' => 'How do I pay once the work is finished?',
-            'a' => 'Once your plastering is complete and you are delighted with the finish, John sends a clear itemised invoice straight to your email with bank transfer details (cash is also accepted).',
-        ],
-    ];
+    if (function_exists('get_site_content')) {
+        $sc = get_site_content();
+        if (!empty($sc['faqs']) && is_array($sc['faqs'])) {
+            $clean = [];
+            foreach ($sc['faqs'] as $f) {
+                $q = trim((string)($f['q'] ?? ''));
+                $a = trim((string)($f['a'] ?? ''));
+                if ($q !== '' && $a !== '') {
+                    $clean[] = ['q' => $q, 'a' => $a];
+                }
+            }
+            if (!empty($clean)) {
+                return $clean;
+            }
+        }
+    }
+    return default_faqs();
 }
 
 function render_seo_head(array $s): string

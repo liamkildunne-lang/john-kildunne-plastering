@@ -79,17 +79,18 @@ So John can log into `/admin/` with one tap using `Johnkildunne@gmail.com`:
 
 ---
 
-## 5c. Install John's Standalone Android App (APK v1.1.0)
-The dedicated Android app (`JohnKildunnePlastering.apk`, built from `android/`) loads the standalone mobile app at `/app/index.html` with a slide-out cheeseburger menu, Android 15 safe-area insets (so the status bar clock/icons and bottom buttons never overlap), customer sorting/filters, interactive **Reports & Slicers**, before/after job photos, and numbered invoices with bank details:
+## 5c. Install John's Standalone Android App (APK v1.2.0)
+The dedicated Android app (`JohnKildunnePlastering.apk`, built from `android/`) loads the standalone mobile app at `/app/index.html`, opening straight onto the **Calendar** at the top of the screen with **+ Book Job** and **+ Book Viewing**, a slide-out cheeseburger menu (*Calendar, Contacts, Jobs: Bookings/Quotes/Invoices, Reports, Website: Edit Website/Gallery/Google Reviews/Settings*), **MFA (Google or Microsoft Authenticator)**, and Android 15 safe-area insets:
 1. On John's Android phone, download the latest APK either directly from:
    `https://github.com/liamkildunne-lang/john-kildunne-plastering/releases/latest/download/JohnKildunnePlastering.apk`
    or by opening `/admin/` (or `/app/index.html`) → **Settings** → **Download Android APK**.
-2. Tap the downloaded `JohnKildunnePlastering.apk` file. If Android asks, tap **Settings** → turn on **Allow from this source** ("Install unknown apps") once, then tap **Install** (upgrades v1.0.0 in place with the same signing key).
-3. Open **John Kildunne** from the home screen and tap **Sign in with Google** (`Johnkildunne@gmail.com` only — opens Chrome for secure Google login and automatically returns to the standalone app via `jkpadmin://auth`).
-4. When prompted, tap **Allow** for:
+2. Tap the downloaded `JohnKildunnePlastering.apk` file. If Android asks, tap **Settings** → turn on **Allow from this source** ("Install unknown apps") once, then tap **Install** (upgrades previous versions in place with the same signing key).
+3. Open **John Kildunne** from the home screen and sign in (Google Sign-In or password).
+4. Optional **Two-Factor Authentication (MFA):** Go to **Settings → Two-Factor Authentication (MFA)** and tap **Set up with Google Authenticator** or **Set up with Microsoft Authenticator**. On the same phone tap **Open in Authenticator App** (or scan the QR code from a second device), enter the 6-digit code, and save your 8 recovery codes.
+5. When prompted, tap **Allow** for:
    - **Contacts** — lets John tap **Phone Contacts** to pull customer names, phone numbers, emails, and addresses straight from his phone.
    - **Camera** — lets John snap **Before** photos for quotes and **After** photos when closing off finished jobs.
-5. Future updates pushed to `android/` automatically rebuild and update the `android-latest` GitHub Release via `.github/workflows/android.yml`.
+6. Future updates pushed to `android/` automatically rebuild and update the `android-latest` GitHub Release via `.github/workflows/android.yml`.
 
 ---
 
@@ -104,9 +105,13 @@ After the site is live on HTTPS:
 
 ---
 
-## Backups & Forgotten Password
-- **Download backup anytime:** `/admin/` → Settings & SEO → **Download JSON Backup**.
+## Backups, Forgotten Password & MFA Recovery
+- **Download backup anytime:** `/admin/` → Settings → **Download JSON Backup**.
 - **Reset admin password via SSH:**
   ```bash
   sudo -u www-data php /var/www/johnkildunneplastering.co.uk/deploy/reset-password.php "NewStrongPassword"
+  ```
+- **Reset MFA (if phone & recovery codes are lost) via SSH:**
+  ```bash
+  sudo -u www-data php /var/www/johnkildunneplastering.co.uk/deploy/reset-mfa.php
   ```

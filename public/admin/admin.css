@@ -1250,4 +1250,160 @@ table.data td.num, table.data th.num { text-align: right; white-space: nowrap; }
   .quick-add-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Menu section headings (Jobs / Website) */
+.nav-section-heading {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--gold-400);
+  padding: 14px 12px 4px;
+  opacity: 0.9;
+  user-select: none;
+}
+.nav-item-gap {
+  margin-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 12px;
+}
+
+/* Calendar-at-top layout */
+.cal-top-panel {
+  padding: 12px 10px 10px;
+  border-top: 3px solid var(--gold-500);
+}
+.cal-top-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.cal-top-bar .cal-month-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cal-top-bar .cal-month-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.18rem;
+  text-align: center;
+}
+.cal-quick-btns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.cal-quick-btns .btn {
+  width: 100%;
+  padding: 10px 10px;
+  font-size: 0.9rem;
+}
+
+@media (min-width: 720px) {
+  .cal-top-panel { padding: 16px 18px; }
+  .cal-top-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .cal-quick-btns { display: flex; gap: 8px; }
+  .cal-quick-btns .btn { width: auto; padding: 9px 16px; }
+}
+
+/* MFA QR & Recovery Codes */
+.mfa-qr-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  margin: 10px 0 12px;
+  background: #fff;
+  border: 2px solid var(--plaster-200);
+  border-radius: 10px;
+}
+.mfa-qr-wrap svg {
+  width: min(220px, 70vw);
+  height: auto;
+  display: block;
+}
+.mfa-secret-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--plaster-50);
+  border: 1px solid var(--plaster-300);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.mfa-secret-box code {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--green-950);
+  word-break: break-all;
+}
+.recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.recovery-code {
+  display: block;
+  text-align: center;
+  padding: 9px 8px;
+  border-radius: 6px;
+  background: var(--plaster-50);
+  border: 1px solid var(--plaster-300);
+  font-weight: 800;
+  font-size: 0.92rem;
+  letter-spacing: 0.08em;
+  color: var(--green-950);
+}
+
+/* Website Editor */
+.site-sec-list,
+.site-edit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.site-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1.5px solid var(--plaster-200);
+  border-radius: 8px;
+  background: var(--plaster-50);
+}
+.site-sec-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.site-sec-actions {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.site-edit-card {
+  border: 1.5px solid var(--plaster-200);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--plaster-50);
+}
+.site-edit-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+
 

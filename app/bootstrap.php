@@ -93,6 +93,13 @@ function run_migrations(PDO $pdo): void
         'work_date'     => "TEXT NOT NULL DEFAULT ''",
         'work_end_date' => "TEXT NOT NULL DEFAULT ''",
     ]);
+    $ensureCols('admins', [
+        'mfa_enabled'       => "INTEGER NOT NULL DEFAULT 0",
+        'mfa_secret'        => "TEXT NOT NULL DEFAULT ''",
+        'mfa_provider'      => "TEXT NOT NULL DEFAULT ''",
+        'mfa_recovery_json' => "TEXT NOT NULL DEFAULT '[]'",
+        'mfa_enabled_at'    => "TEXT",
+    ]);
 }
 
 function upsert_customer(string $name, string $phone = '', string $email = '', string $address = '', string $postcode = ''): ?int
@@ -526,9 +533,262 @@ function delete_photo_files(array $photo): void
     }
 }
 
+function default_faqs(): array
+{
+    return [
+        [
+            'q' => 'How long does new plaster take to dry before I can paint?',
+            'a' => 'A fresh skim coat over plasterboard or previously painted walls normally turns from dark pink to uniform light matte pink within 5 to 7 days in a well-ventilated room. Always apply a diluted mist coat (roughly 70% matte emulsion to 30% clean water) before your final coats so the paint bonds cleanly.',
+        ],
+        [
+            'q' => 'Can you cover old Artex or textured ceilings?',
+            'a' => 'Yes — overboarding or bonding and skimming over Artex is one of our most popular jobs in Thelwall and Warrington. It gives you a crisp, modern, glass-smooth ceiling without messy stripping.',
+        ],
+        [
+            'q' => 'How tidy is the work and do you protect floors and stairs?',
+            'a' => 'We pride ourselves on leaving every home clean and tidy. Carpets, wood floors, stairs, handrails, kitchen units, and door frames are fully covered with dust sheets and protective tape before mixing begins, and we clean up thoroughly at the end of each day.',
+        ],
+        [
+            'q' => 'How does booking a quote work?',
+            'a' => 'Just fill in the short booking form on this page with your postcode, what needs doing, and a preferred visit date — or ring John directly on 07832 109650. You can even attach a couple of photos from your phone. John will pop round, inspect the walls or ceilings, and send a clear, no-obligation written quote.',
+        ],
+        [
+            'q' => 'Which areas around Thelwall do you cover?',
+            'a' => 'Based right in Thelwall (WA4), we cover Grappenhall, Latchford, Stockton Heath, Appleton, Walton, Lymm, Woolston, Birchwood, Padgate, Great Sankey, wider Warrington, Knutsford, and Altrincham.',
+        ],
+        [
+            'q' => 'How do I pay once the work is finished?',
+            'a' => 'Once your plastering is complete and you are delighted with the finish, John sends a clear itemised invoice straight to your email with bank transfer details (cash is also accepted).',
+        ],
+    ];
+}
+
+function default_site_content(): array
+{
+    return [
+        'announcement_enabled' => false,
+        'announcement_text'    => '',
+        'hero' => [
+            'eyebrow'       => 'Thelwall • Warrington • Cheshire',
+            'headline'      => 'Glass-Smooth Plastering & Rendering Built to Last',
+            'lead'          => 'With over 35+ years of hands-on trade experience, John Kildunne delivers immaculate skimming, ceiling overboarding, plasterboarding, and external rendering across Warrington, Lymm, Stockton Heath, and surrounding Cheshire villages — always reliable, honest, and spotless when finished.',
+            'cta_primary'   => 'Book a Free Quote Visit',
+            'show_call_btn' => true,
+        ],
+        'sections' => [
+            ['id' => 'trust',      'label' => 'Trust Bar',     'visible' => true],
+            ['id' => 'services',   'label' => 'Services',      'visible' => true],
+            ['id' => 'about',      'label' => 'About John',    'visible' => true],
+            ['id' => 'work',       'label' => 'Our Work',      'visible' => true],
+            ['id' => 'reviews',    'label' => 'Reviews',       'visible' => true],
+            ['id' => 'book-quote', 'label' => 'Book a Quote',  'visible' => true],
+            ['id' => 'areas',      'label' => 'Areas Covered', 'visible' => true],
+            ['id' => 'faq',        'label' => 'FAQ',           'visible' => true],
+        ],
+        'headings' => [
+            'services' => [
+                'kicker'  => 'Plastering & Rendering Services',
+                'heading' => 'Every Aspect of Internal & External Plastering',
+                'intro'   => 'From a single patch repair or Artex ceiling to full house renovations and exterior silicone render, every job receives the same care and attention to detail.',
+            ],
+            'work' => [
+                'kicker'  => 'Recent Projects',
+                'heading' => 'Our Work Gallery',
+                'intro'   => 'A selection of finished skimming, vaulted ceilings, renovations, and external rendering. Tap any photo to inspect the finish up close.',
+            ],
+            'reviews' => [
+                'kicker'  => 'Customer Reviews',
+                'heading' => 'What Local Homeowners Say',
+                'intro'   => 'Known across Thelwall and Warrington for glass-smooth finishes, reliability, and leaving every home spotless.',
+            ],
+            'book_quote' => [
+                'kicker'  => 'Book Online in 60 Seconds',
+                'heading' => 'Book a Free Plastering Quote',
+                'intro'   => "Tell John what needs doing and pick a preferred time for him to pop round. You'll receive a confirmation email straight away, followed by a clear written quote.",
+            ],
+            'areas' => [
+                'kicker'  => 'Local Coverage',
+                'heading' => 'Plastering Across Thelwall, Warrington & Cheshire',
+                'intro'   => 'Based in Thelwall (WA4), we regularly work for homeowners, landlords, and local builders across the following towns and villages.',
+            ],
+            'faq' => [
+                'kicker'  => 'Common Questions',
+                'heading' => 'Frequently Asked Questions',
+                'intro'   => 'Helpful answers about drying times, preparation, Artex ceilings, and booking a free quote with John.',
+            ],
+        ],
+        'about' => [
+            'kicker'      => 'About John Kildunne',
+            'heading'     => 'Proper Traditional Craftsmanship in Thelwall',
+            'badge_title' => 'Local Tradesman You Can Trust',
+            'badge_text'  => 'Personal service from first phone call and quote visit straight through to the final trowel pass — never subbed out to strangers.',
+            'para1'       => 'Based right in Thelwall (WA4), John Kildunne Plastering has built its reputation on word-of-mouth recommendations across Warrington, Lymm, Stockton Heath, Grappenhall, and Greater Manchester for more than three and a half decades.',
+            'para2'       => "Good plastering makes every decorator's job effortless and transforms how light moves across a room. Floors, staircases, kitchens, and woodwork are always carefully sheeted and taped up, schedules are kept honestly, and every job is left tidy at the end of the day.",
+            'highlights'  => [
+                'On-time arrival & honest updates',
+                'Full floor & furniture protection',
+                'Clear written quotes & invoices',
+                'Domestic & small commercial work',
+            ],
+        ],
+        'services' => [
+            [
+                'title'         => 'Skimming & Re-Skimming',
+                'description'   => 'Mirror-smooth British Gypsum multi-finish plastering over existing walls and ceilings, tired painted rooms, and new plasterboard — ready for your mist coat.',
+                'service_value' => 'Skimming & Re-Skimming',
+            ],
+            [
+                'title'         => 'Artex Ceiling Overboarding',
+                'description'   => 'Transform dated, textured, or cracked Artex ceilings into crisp, modern flat ceilings cleanly overboarded, taped, and skimmed without the dust of stripping.',
+                'service_value' => 'Artex Ceiling Overboarding',
+            ],
+            [
+                'title'         => 'Plasterboarding & Dry Lining',
+                'description'   => 'Precision boarding, dot-and-dab, thermal insulated boards, and stud partition prep for extensions, kitchen diners, loft conversions, and media walls.',
+                'service_value' => 'Plasterboarding & Dry Lining',
+            ],
+            [
+                'title'         => 'External Rendering',
+                'description'   => 'Traditional sand & cement render alongside breathable modern monocouche and silicone render systems with sharp bell-cast beads and window reveals.',
+                'service_value' => 'External Rendering',
+            ],
+            [
+                'title'         => 'Full Renovations & Stairwells',
+                'description'   => 'Hallways, stairs, landings, bay windows, and whole-house renovations managed neatly in stages so you can keep living comfortably around the work.',
+                'service_value' => 'Full Renovation',
+            ],
+            [
+                'title'         => 'Patch Repairs & Blown Plaster',
+                'description'   => 'Hacking off hollow or damp-damaged plaster, bonding coats, leak repairs, chased electrical/plumbing fill-ins, and seamless blending into existing walls.',
+                'service_value' => 'Patch Repair & Bonding',
+            ],
+        ],
+        'faqs' => default_faqs(),
+    ];
+}
+
+function get_site_content(): array
+{
+    $def = default_site_content();
+    $raw = trim(get_setting('site_layout_json', ''));
+    if ($raw === '') {
+        return $def;
+    }
+    $saved = json_decode($raw, true);
+    if (!is_array($saved)) {
+        return $def;
+    }
+
+    $out = $def;
+    $out['announcement_enabled'] = !empty($saved['announcement_enabled']);
+    $out['announcement_text'] = trim((string)($saved['announcement_text'] ?? ''));
+
+    if (!empty($saved['hero']) && is_array($saved['hero'])) {
+        foreach (['eyebrow', 'headline', 'lead', 'cta_primary'] as $k) {
+            if (array_key_exists($k, $saved['hero']) && trim((string)$saved['hero'][$k]) !== '') {
+                $out['hero'][$k] = trim((string)$saved['hero'][$k]);
+            }
+        }
+        if (array_key_exists('show_call_btn', $saved['hero'])) {
+            $out['hero']['show_call_btn'] = !empty($saved['hero']['show_call_btn']);
+        }
+    }
+
+    if (!empty($saved['sections']) && is_array($saved['sections'])) {
+        $allowed = [];
+        foreach ($def['sections'] as $sec) {
+            $allowed[$sec['id']] = $sec;
+        }
+        $merged = [];
+        $seen = [];
+        foreach ($saved['sections'] as $sec) {
+            if (!is_array($sec)) continue;
+            $id = (string)($sec['id'] ?? '');
+            if (!isset($allowed[$id]) || isset($seen[$id])) continue;
+            $seen[$id] = true;
+            $merged[] = [
+                'id'      => $id,
+                'label'   => $allowed[$id]['label'],
+                'visible' => !array_key_exists('visible', $sec) || !empty($sec['visible']),
+            ];
+        }
+        foreach ($def['sections'] as $sec) {
+            if (!isset($seen[$sec['id']])) {
+                $merged[] = $sec;
+            }
+        }
+        if (!empty($merged)) {
+            $out['sections'] = $merged;
+        }
+    }
+
+    if (!empty($saved['headings']) && is_array($saved['headings'])) {
+        foreach ($def['headings'] as $hk => $hv) {
+            if (!empty($saved['headings'][$hk]) && is_array($saved['headings'][$hk])) {
+                foreach (['kicker', 'heading', 'intro'] as $fk) {
+                    if (array_key_exists($fk, $saved['headings'][$hk])) {
+                        $val = trim((string)$saved['headings'][$hk][$fk]);
+                        if ($val !== '') $out['headings'][$hk][$fk] = $val;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!empty($saved['about']) && is_array($saved['about'])) {
+        foreach (['kicker', 'heading', 'badge_title', 'badge_text', 'para1', 'para2'] as $k) {
+            if (array_key_exists($k, $saved['about']) && trim((string)$saved['about'][$k]) !== '') {
+                $out['about'][$k] = trim((string)$saved['about'][$k]);
+            }
+        }
+        if (!empty($saved['about']['highlights']) && is_array($saved['about']['highlights'])) {
+            $hl = array_values(array_filter(array_map(fn($x) => trim((string)$x), $saved['about']['highlights'])));
+            if (!empty($hl)) {
+                $out['about']['highlights'] = $hl;
+            }
+        }
+    }
+
+    if (array_key_exists('services', $saved) && is_array($saved['services'])) {
+        $svcs = [];
+        foreach ($saved['services'] as $sv) {
+            if (!is_array($sv)) continue;
+            $title = trim((string)($sv['title'] ?? ''));
+            $desc = trim((string)($sv['description'] ?? ''));
+            if ($title === '') continue;
+            $svcs[] = [
+                'title'         => $title,
+                'description'   => $desc,
+                'service_value' => trim((string)($sv['service_value'] ?? $title)) ?: $title,
+            ];
+        }
+        if (!empty($svcs)) {
+            $out['services'] = $svcs;
+        }
+    }
+
+    if (array_key_exists('faqs', $saved) && is_array($saved['faqs'])) {
+        $faqs = [];
+        foreach ($saved['faqs'] as $f) {
+            if (!is_array($f)) continue;
+            $q = trim((string)($f['q'] ?? ''));
+            $a = trim((string)($f['a'] ?? ''));
+            if ($q === '' || $a === '') continue;
+            $faqs[] = ['q' => $q, 'a' => $a];
+        }
+        if (!empty($faqs)) {
+            $out['faqs'] = $faqs;
+        }
+    }
+
+    return $out;
+}
+
 require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/templates.php';
 require_once __DIR__ . '/seo.php';
 require_once __DIR__ . '/google_sync.php';
 require_once __DIR__ . '/google_auth.php';
+require_once __DIR__ . '/mfa.php';
+require_once __DIR__ . '/qr.php';
 require_once __DIR__ . '/pdf.php';

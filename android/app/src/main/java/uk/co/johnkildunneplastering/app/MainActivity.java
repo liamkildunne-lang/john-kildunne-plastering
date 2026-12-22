@@ -196,7 +196,8 @@ public class MainActivity extends Activity {
                 }
 
                 if ("tel".equals(scheme) || "mailto".equals(scheme) || "sms".equals(scheme)
-                        || "geo".equals(scheme) || "whatsapp".equals(scheme)) {
+                        || "geo".equals(scheme) || "whatsapp".equals(scheme)
+                        || "otpauth".equals(scheme)) {
                     openExternal(uri);
                     return true;
                 }
@@ -712,7 +713,7 @@ public class MainActivity extends Activity {
     public class AndroidBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "1.1.0";
+            return "1.2.0";
         }
 
         @JavascriptInterface

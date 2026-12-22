@@ -153,7 +153,7 @@ function google_oauth_handle_callback(string $code, string $state): array
         throw new RuntimeException('not_authorized:' . $email);
     }
 
-    $admin = q('SELECT id, email, name FROM admins WHERE LOWER(email) = ?', [$email])->fetch();
+    $admin = q('SELECT * FROM admins WHERE LOWER(email) = ?', [$email])->fetch();
     $isoNow = date('c');
     if ($admin) {
         q('UPDATE admins SET last_login_at = ? WHERE id = ?', [$isoNow, $admin['id']]);
@@ -165,23 +165,20 @@ function google_oauth_handle_callback(string $code, string $state): array
             [(string)$info['email'], $name, $randomHash, $isoNow, $isoNow]
         );
         $adminId = (int)db()->lastInsertId();
-        $admin = ['id' => $adminId, 'email' => (string)$info['email'], 'name' => $name];
+        $admin = q('SELECT * FROM admins WHERE id = ?', [$adminId])->fetch();
     }
 
     if ($isApp) {
-        // Mint a single-use 120-second handoff token for the Android app WebView
+        // Mint a single-use 120-second handoff token for the Android app WebView.
+        // /api/auth/app-exchange enforces MFA inside the app WebView where the trusted device cookie lives.
         q('DELETE FROM app_login_tokens WHERE expires_at < ?', [$now]);
         $appToken = bin2hex(random_bytes(24));
         q('INSERT INTO app_login_tokens (token, admin_id, expires_at) VALUES (?, ?, ?)', [$appToken, $adminId, $now + 120]);
         return ['admin' => $admin, 'is_app' => true, 'app_token' => $appToken];
     }
 
-    session_regenerate_id(true);
-    $_SESSION['admin_id'] = $adminId;
-    if (empty($_SESSION['csrf'])) {
-        $_SESSION['csrf'] = bin2hex(random_bytes(24));
-    }
-    return ['admin' => $admin, 'is_app' => false];
+    $loginRes = complete_admin_login($admin, true);
+    return ['admin' => $admin, 'is_app' => false, 'mfa_required' => !empty($loginRes['mfa_required'])];
 }
 
 function render_app_handoff_page(string $deepLink, string $adminName): string

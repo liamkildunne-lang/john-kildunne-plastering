@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../app/bootstrap.php';
 
 $s = all_settings();
+$site = get_site_content();
 $biz = $s['business_name'] ?? 'John Kildunne Plastering';
 $phone = $s['phone'] ?? '07832 109650';
 $phoneHref = 'tel:' . clean_phone($phone);
@@ -11,19 +12,33 @@ $email = $s['email'] ?? 'Johnkildunne@gmail.com';
 $waHref = whatsapp_url($phone, 'Hi John, I would like to ask about a plastering quote please.');
 $gbpUrl = $s['google_business_url'] ?? 'https://share.google/jldKAGl9YMtVJDNqP';
 $rating = number_format((float)($s['google_rating'] ?? 5.0), 1);
-$reviewCount = (int)($s['google_review_count'] ?? 24);
 $areas = array_values(array_filter(array_map('trim', explode(',', $s['areas_served'] ?? ''))));
 $photos = q('SELECT * FROM photos WHERE is_visible = 1 ORDER BY sort_order DESC, id DESC')->fetchAll();
 $reviews = q('SELECT * FROM reviews WHERE is_visible = 1 ORDER BY sort_order DESC, id DESC')->fetchAll();
 $faqs = get_faqs();
 
+$hero = $site['hero'];
+$about = $site['about'];
+$headings = $site['headings'];
+$services = $site['services'];
+$sections = $site['sections'];
+
 $heroPhoto = !empty($photos[0]) ? photo_url($photos[0], false) : '/assets/gallery/skim-living-room.jpg';
 $catLabels = [
-    'skimming' => 'Skimming',
-    'ceilings' => 'Ceilings',
-    'rendering' => 'Rendering',
+    'skimming'    => 'Skimming',
+    'ceilings'    => 'Ceilings',
+    'rendering'   => 'Rendering',
     'renovations' => 'Renovations',
-    'repairs' => 'Repairs',
+    'repairs'     => 'Repairs',
+];
+
+$navLabels = [
+    'services' => 'Services',
+    'about'    => 'About',
+    'work'     => 'Our Work',
+    'reviews'  => 'Reviews',
+    'areas'    => 'Areas',
+    'faq'      => 'FAQ',
 ];
 ?>
 <!doctype html>
@@ -35,7 +50,7 @@ $catLabels = [
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/site.css?v=2">
+    <link rel="stylesheet" href="/assets/css/site.css?v=3">
 </head>
 <body>
 
@@ -52,6 +67,12 @@ $catLabels = [
     </div>
 </div>
 
+<?php if (!empty($site['announcement_enabled']) && trim((string)$site['announcement_text']) !== ''): ?>
+<div class="site-announcement" role="status">
+    <div class="container"><?= h($site['announcement_text']) ?></div>
+</div>
+<?php endif; ?>
+
 <header class="site-header">
     <div class="container header-inner">
         <a href="#top" class="brand" aria-label="<?= h($biz) ?> Home">
@@ -63,12 +84,11 @@ $catLabels = [
         </a>
 
         <nav class="nav-links" id="nav-links" aria-label="Primary navigation">
-            <a href="#services">Services</a>
-            <a href="#about">About</a>
-            <a href="#work">Our Work</a>
-            <a href="#reviews">Reviews</a>
-            <a href="#areas">Areas</a>
-            <a href="#faq">FAQ</a>
+            <?php foreach ($sections as $sec):
+                if (empty($sec['visible']) || !isset($navLabels[$sec['id']])) continue;
+            ?>
+                <a href="#<?= h($sec['id']) ?>"><?= h($navLabels[$sec['id']]) ?></a>
+            <?php endforeach; ?>
         </nav>
 
         <div class="header-actions">
@@ -84,14 +104,14 @@ $catLabels = [
     <section class="hero">
         <div class="container hero-inner">
             <div>
-                <span class="hero-eyebrow">Thelwall &bull; Warrington &bull; Cheshire</span>
-                <h1>Glass-Smooth Plastering &amp; Rendering Built to Last</h1>
-                <p class="hero-lead">
-                    With over <?= h($s['years_experience'] ?? '35+') ?> years of hands-on trade experience, John Kildunne delivers immaculate skimming, ceiling overboarding, plasterboarding, and external rendering across Warrington, Lymm, Stockton Heath, and surrounding Cheshire villages — always reliable, honest, and spotless when finished.
-                </p>
+                <span class="hero-eyebrow"><?= h($hero['eyebrow']) ?></span>
+                <h1><?= h($hero['headline']) ?></h1>
+                <p class="hero-lead"><?= h($hero['lead']) ?></p>
                 <div class="hero-ctas">
-                    <a href="#book-quote" class="btn btn-primary btn-lg">Book a Free Quote Visit</a>
-                    <a href="<?= h($phoneHref) ?>" class="btn btn-outline-light btn-lg">Call <?= h($phone) ?></a>
+                    <a href="#book-quote" class="btn btn-primary btn-lg"><?= h($hero['cta_primary']) ?></a>
+                    <?php if (!empty($hero['show_call_btn'])): ?>
+                        <a href="<?= h($phoneHref) ?>" class="btn btn-outline-light btn-lg">Call <?= h($phone) ?></a>
+                    <?php endif; ?>
                 </div>
                 <a href="<?= h($gbpUrl) ?>" target="_blank" rel="noopener noreferrer" class="hero-rating-link">
                     <span class="stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span>
@@ -109,11 +129,16 @@ $catLabels = [
         </div>
     </section>
 
+    <?php foreach ($sections as $sec):
+        if (empty($sec['visible'])) continue;
+        $sid = $sec['id'];
+
+        if ($sid === 'trust'): ?>
     <!-- Trust strip -->
-    <div class="trust-bar">
+    <div class="trust-bar" id="trust">
         <div class="container trust-grid">
             <div class="trust-item">
-                <div class="trust-icon" aria-hidden="true">35+</div>
+                <div class="trust-icon" aria-hidden="true"><?= h($s['years_experience'] ?? '35+') ?></div>
                 <div><strong>Years Experience</strong><span>Time-served Cheshire &amp; Warrington craftsman</span></div>
             </div>
             <div class="trust-item">
@@ -131,102 +156,66 @@ $catLabels = [
         </div>
     </div>
 
+        <?php elseif ($sid === 'services'): ?>
     <!-- Services -->
     <section class="section" id="services">
         <div class="container">
             <div class="section-head">
-                <span class="kicker">Plastering &amp; Rendering Services</span>
-                <h2>Every Aspect of Internal &amp; External Plastering</h2>
-                <p>From a single patch repair or Artex ceiling to full house renovations and exterior silicone render, every job receives the same care and attention to detail.</p>
+                <span class="kicker"><?= h($headings['services']['kicker']) ?></span>
+                <h2><?= h($headings['services']['heading']) ?></h2>
+                <p><?= h($headings['services']['intro']) ?></p>
             </div>
             <div class="services-grid">
+                <?php foreach ($services as $idx => $sv): ?>
                 <article class="service-card">
                     <div>
-                        <span class="service-num">01</span>
-                        <h3>Skimming &amp; Re-Skimming</h3>
-                        <p>Mirror-smooth British Gypsum multi-finish plastering over existing walls and ceilings, tired painted rooms, and new plasterboard — ready for your mist coat.</p>
+                        <span class="service-num"><?= sprintf('%02d', $idx + 1) ?></span>
+                        <h3><?= h($sv['title']) ?></h3>
+                        <p><?= h($sv['description']) ?></p>
                     </div>
-                    <a href="#book-quote" class="service-link" data-service="Skimming & Re-Skimming">Request a quote &rarr;</a>
+                    <a href="#book-quote" class="service-link" data-service="<?= h($sv['service_value'] ?? $sv['title']) ?>">Request a quote &rarr;</a>
                 </article>
-                <article class="service-card">
-                    <div>
-                        <span class="service-num">02</span>
-                        <h3>Artex Ceiling Overboarding</h3>
-                        <p>Transform dated, textured, or cracked Artex ceilings into crisp, modern flat ceilings cleanly overboarded, taped, and skimmed without the dust of stripping.</p>
-                    </div>
-                    <a href="#book-quote" class="service-link" data-service="Artex Ceiling Overboarding">Request a quote &rarr;</a>
-                </article>
-                <article class="service-card">
-                    <div>
-                        <span class="service-num">03</span>
-                        <h3>Plasterboarding &amp; Dry Lining</h3>
-                        <p>Precision boarding, dot-and-dab, thermal insulated boards, and stud partition prep for extensions, kitchen diners, loft conversions, and media walls.</p>
-                    </div>
-                    <a href="#book-quote" class="service-link" data-service="Plasterboarding & Dry Lining">Request a quote &rarr;</a>
-                </article>
-                <article class="service-card">
-                    <div>
-                        <span class="service-num">04</span>
-                        <h3>External Rendering</h3>
-                        <p>Traditional sand &amp; cement render alongside breathable modern monocouche and silicone render systems with sharp bell-cast beads and window reveals.</p>
-                    </div>
-                    <a href="#book-quote" class="service-link" data-service="External Rendering">Request a quote &rarr;</a>
-                </article>
-                <article class="service-card">
-                    <div>
-                        <span class="service-num">05</span>
-                        <h3>Full Renovations &amp; Stairwells</h3>
-                        <p>Hallways, stairs, landings, bay windows, and whole-house renovations managed neatly in stages so you can keep living comfortably around the work.</p>
-                    </div>
-                    <a href="#book-quote" class="service-link" data-service="Full Renovation">Request a quote &rarr;</a>
-                </article>
-                <article class="service-card">
-                    <div>
-                        <span class="service-num">06</span>
-                        <h3>Patch Repairs &amp; Blown Plaster</h3>
-                        <p>Hacking off hollow or damp-damaged plaster, bonding coats, leak repairs, chased electrical/plumbing fill-ins, and seamless blending into existing walls.</p>
-                    </div>
-                    <a href="#book-quote" class="service-link" data-service="Patch Repair & Bonding">Request a quote &rarr;</a>
-                </article>
+                <?php endforeach; ?>
             </div>
         </div>
     </section>
 
+        <?php elseif ($sid === 'about'): ?>
     <!-- About -->
     <section class="section section-alt" id="about">
         <div class="container about-grid">
             <div class="about-badge-panel">
                 <img src="/assets/logo.png" width="210" height="210" alt="<?= h($biz) ?> crest" loading="lazy">
-                <h3>Local Tradesman You Can Trust</h3>
-                <p>Personal service from first phone call and quote visit straight through to the final trowel pass — never subbed out to strangers.</p>
+                <h3><?= h($about['badge_title']) ?></h3>
+                <p><?= h($about['badge_text']) ?></p>
             </div>
             <div>
-                <span class="kicker">About John Kildunne</span>
-                <h2>Proper Traditional Craftsmanship in Thelwall</h2>
-                <p>
-                    Based right in Thelwall (WA4), John Kildunne Plastering has built its reputation on word-of-mouth recommendations across Warrington, Lymm, Stockton Heath, Grappenhall, and Greater Manchester for more than three and a half decades.
-                </p>
-                <p>
-                    Good plastering makes every decorator's job effortless and transforms how light moves across a room. Floors, staircases, kitchens, and woodwork are always carefully sheeted and taped up, schedules are kept honestly, and every job is left tidy at the end of the day.
-                </p>
+                <span class="kicker"><?= h($about['kicker']) ?></span>
+                <h2><?= h($about['heading']) ?></h2>
+                <p><?= h($about['para1']) ?></p>
+                <?php if (!empty($about['para2'])): ?>
+                    <p><?= h($about['para2']) ?></p>
+                <?php endif; ?>
+                <?php if (!empty($about['highlights'])): ?>
                 <ul class="about-highlights">
-                    <li><span class="check-dot" aria-hidden="true">&#10003;</span>On-time arrival &amp; honest updates</li>
-                    <li><span class="check-dot" aria-hidden="true">&#10003;</span>Full floor &amp; furniture protection</li>
-                    <li><span class="check-dot" aria-hidden="true">&#10003;</span>Clear written quotes &amp; invoices</li>
-                    <li><span class="check-dot" aria-hidden="true">&#10003;</span>Domestic &amp; small commercial work</li>
+                    <?php foreach ($about['highlights'] as $hl): ?>
+                        <li><span class="check-dot" aria-hidden="true">&#10003;</span><?= h($hl) ?></li>
+                    <?php endforeach; ?>
                 </ul>
+                <?php endif; ?>
                 <a href="#book-quote" class="btn btn-green">Arrange a Free Quote Visit</a>
             </div>
         </div>
     </section>
 
+        <?php elseif ($sid === 'work'): ?>
     <!-- Curated Gallery -->
     <section class="section" id="work">
         <div class="container">
             <div class="section-head">
-                <span class="kicker">Recent Projects</span>
-                <h2>Our Work Gallery</h2>
-                <p>A selection of finished skimming, vaulted ceilings, renovations, and external rendering. Tap any photo to inspect the finish up close.</p>
+                <span class="kicker"><?= h($headings['work']['kicker']) ?></span>
+                <h2><?= h($headings['work']['heading']) ?></h2>
+                <p><?= h($headings['work']['intro']) ?></p>
             </div>
 
             <?php if (!empty($photos)): ?>
@@ -262,14 +251,15 @@ $catLabels = [
         </div>
     </section>
 
+        <?php elseif ($sid === 'reviews'): ?>
     <!-- Reviews -->
     <section class="section section-dark" id="reviews">
         <div class="container">
             <div class="reviews-header">
                 <div class="section-head" style="margin-bottom:0">
-                    <span class="kicker">Customer Reviews</span>
-                    <h2>What Local Homeowners Say</h2>
-                    <p>Known across Thelwall and Warrington for glass-smooth finishes, reliability, and leaving every home spotless.</p>
+                    <span class="kicker"><?= h($headings['reviews']['kicker']) ?></span>
+                    <h2><?= h($headings['reviews']['heading']) ?></h2>
+                    <p><?= h($headings['reviews']['intro']) ?></p>
                 </div>
                 <div class="google-summary-card">
                     <div class="google-score"><?= h($rating) ?></div>
@@ -302,13 +292,14 @@ $catLabels = [
         </div>
     </section>
 
+        <?php elseif ($sid === 'book-quote'): ?>
     <!-- Quote Booking Section -->
     <section class="section section-alt" id="book-quote">
         <div class="container">
             <div class="section-head">
-                <span class="kicker">Book Online in 60 Seconds</span>
-                <h2>Book a Free Plastering Quote</h2>
-                <p>Tell John what needs doing and pick a preferred time for him to pop round. You'll receive a confirmation email straight away, followed by a clear written quote.</p>
+                <span class="kicker"><?= h($headings['book_quote']['kicker']) ?></span>
+                <h2><?= h($headings['book_quote']['heading']) ?></h2>
+                <p><?= h($headings['book_quote']['intro']) ?></p>
             </div>
 
             <div class="booking-layout">
@@ -343,7 +334,6 @@ $catLabels = [
                 <div class="booking-form-card">
                     <div id="booking-alert" class="form-alert" role="alert"></div>
                     <form id="quote-form" enctype="multipart/form-data" novalidate>
-                        <!-- Anti-spam honeypot -->
                         <div class="sr-only" aria-hidden="true">
                             <label for="website_url">Leave blank</label>
                             <input type="text" id="website_url" name="website_url" tabindex="-1" autocomplete="off">
@@ -373,12 +363,9 @@ $catLabels = [
                             <div class="field">
                                 <label for="service_type">Type of Work *</label>
                                 <select id="service_type" name="service_type">
-                                    <option>Skimming &amp; Re-Skimming</option>
-                                    <option>Artex Ceiling Overboarding</option>
-                                    <option>Plasterboarding &amp; Dry Lining</option>
-                                    <option>External Rendering</option>
-                                    <option>Full Renovation</option>
-                                    <option>Patch Repair &amp; Bonding</option>
+                                    <?php foreach ($services as $sv): ?>
+                                        <option><?= h($sv['service_value'] ?? $sv['title']) ?></option>
+                                    <?php endforeach; ?>
                                     <option>Coving / Heritage Work</option>
                                     <option>Not Sure — Need Advice</option>
                                 </select>
@@ -430,13 +417,14 @@ $catLabels = [
         </div>
     </section>
 
+        <?php elseif ($sid === 'areas'): ?>
     <!-- Local SEO Areas -->
     <section class="section" id="areas">
         <div class="container">
             <div class="section-head center">
-                <span class="kicker">Local Coverage</span>
-                <h2>Plastering Across Thelwall, Warrington &amp; Cheshire</h2>
-                <p>Based in Thelwall (WA4), we regularly work for homeowners, landlords, and local builders across the following towns and villages.</p>
+                <span class="kicker"><?= h($headings['areas']['kicker']) ?></span>
+                <h2><?= h($headings['areas']['heading']) ?></h2>
+                <p><?= h($headings['areas']['intro']) ?></p>
             </div>
             <div class="areas-cloud" style="justify-content:center">
                 <?php foreach ($areas as $idx => $area): ?>
@@ -446,13 +434,14 @@ $catLabels = [
         </div>
     </section>
 
+        <?php elseif ($sid === 'faq'): ?>
     <!-- FAQ -->
     <section class="section section-alt" id="faq">
         <div class="container">
             <div class="section-head center">
-                <span class="kicker">Helpful Answers</span>
-                <h2>Frequently Asked Questions</h2>
-                <p>Quick answers on drying times, mist coating, Artex ceilings, and booking a visit.</p>
+                <span class="kicker"><?= h($headings['faq']['kicker']) ?></span>
+                <h2><?= h($headings['faq']['heading']) ?></h2>
+                <p><?= h($headings['faq']['intro']) ?></p>
             </div>
             <div class="faq-list">
                 <?php foreach ($faqs as $f): ?>
@@ -464,6 +453,8 @@ $catLabels = [
             </div>
         </div>
     </section>
+        <?php endif; ?>
+    <?php endforeach; ?>
 </main>
 
 <footer class="site-footer">
@@ -482,11 +473,12 @@ $catLabels = [
             <div>
                 <h4>Quick Links</h4>
                 <ul>
-                    <li><a href="#services">Services</a></li>
-                    <li><a href="#work">Our Work Gallery</a></li>
-                    <li><a href="#reviews">Customer Reviews</a></li>
+                    <?php foreach ($sections as $sec):
+                        if (empty($sec['visible']) || !isset($navLabels[$sec['id']])) continue;
+                    ?>
+                        <li><a href="#<?= h($sec['id']) ?>"><?= h($navLabels[$sec['id']]) ?></a></li>
+                    <?php endforeach; ?>
                     <li><a href="#book-quote">Book a Free Quote</a></li>
-                    <li><a href="#faq">FAQ</a></li>
                 </ul>
             </div>
             <div>

@@ -17,7 +17,7 @@ $biz = get_setting('business_name', 'John Kildunne Plastering');
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/admin/admin.css?v=5">
+    <link rel="stylesheet" href="/admin/admin.css?v=6">
 </head>
 <body>
     <div id="app">
@@ -25,6 +25,6 @@ $biz = get_setting('business_name', 'John Kildunne Plastering');
     </div>
     <div id="modal-root"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/admin/admin.js?v=5" defer></script>
+    <script src="/admin/admin.js?v=6" defer></script>
 </body>
 </html>
