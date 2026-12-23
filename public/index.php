@@ -50,7 +50,7 @@ $navLabels = [
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/site.css?v=3">
+    <link rel="stylesheet" href="/assets/css/site.css?v=5">
 </head>
 <body>
 
@@ -218,9 +218,17 @@ $navLabels = [
                 <p><?= h($headings['work']['intro']) ?></p>
             </div>
 
-            <?php if (!empty($photos)): ?>
+            <?php if (!empty($photos)):
+                $hasBeforeAfter = false;
+                foreach ($photos as $p) {
+                    if (!empty($p['before_filename'])) { $hasBeforeAfter = true; break; }
+                }
+            ?>
                 <div class="gallery-filters" role="group" aria-label="Filter gallery by type of work">
                     <button type="button" class="filter-btn active" data-filter="all">All Work</button>
+                    <?php if ($hasBeforeAfter): ?>
+                        <button type="button" class="filter-btn" data-filter="before-after">Before &amp; After</button>
+                    <?php endif; ?>
                     <button type="button" class="filter-btn" data-filter="skimming">Skimming</button>
                     <button type="button" class="filter-btn" data-filter="ceilings">Ceilings</button>
                     <button type="button" class="filter-btn" data-filter="rendering">Rendering</button>
@@ -231,18 +239,45 @@ $navLabels = [
                     <?php foreach ($photos as $p):
                         $fullUrl = photo_url($p, false);
                         $thumbUrl = photo_url($p, true);
+                        $beforeFull = photo_before_url($p, false);
+                        $beforeThumb = photo_before_url($p, true);
+                        $isBA = ($beforeFull !== '');
                         $cat = (string)($p['category'] ?? 'skimming');
                         $cap = (string)($p['caption'] ?? 'John Kildunne Plastering');
                     ?>
-                        <figure class="gallery-card" data-category="<?= h($cat) ?>" data-full="<?= h($fullUrl) ?>" data-caption="<?= h($cap) ?>" tabindex="0" role="button" aria-label="Zoom photo: <?= h($cap) ?>">
-                            <div class="gallery-card-img">
-                                <img src="<?= h($thumbUrl) ?>" width="680" height="510" alt="<?= h($cap) ?>" loading="lazy">
-                            </div>
-                            <figcaption>
-                                <span><?= h($cap) ?></span>
-                                <span class="cat-tag"><?= h($catLabels[$cat] ?? ucfirst($cat)) ?></span>
-                            </figcaption>
-                        </figure>
+                        <?php if ($isBA): ?>
+                            <figure class="gallery-card gallery-card-ba" data-category="<?= h($cat) ?>" data-ba="1" data-full="<?= h($fullUrl) ?>" data-before-full="<?= h($beforeFull) ?>" data-caption="<?= h($cap) ?>">
+                                <div class="gallery-card-img">
+                                    <div class="ba-compare" style="--pos:50%">
+                                        <img class="ba-after-img" src="<?= h($thumbUrl) ?>" width="680" height="510" alt="After: <?= h($cap) ?>" loading="lazy" draggable="false">
+                                        <div class="ba-before-wrap">
+                                            <img class="ba-before-img" src="<?= h($beforeThumb) ?>" width="680" height="510" alt="Before: <?= h($cap) ?>" loading="lazy" draggable="false">
+                                        </div>
+                                        <span class="ba-badge ba-badge-before">Before</span>
+                                        <span class="ba-badge ba-badge-after">After</span>
+                                        <div class="ba-divider" aria-hidden="true"><span class="ba-handle">&#9664;&#9654;</span></div>
+                                        <input type="range" class="ba-range" min="0" max="100" value="50" aria-label="Slide to compare before and after: <?= h($cap) ?>">
+                                    </div>
+                                </div>
+                                <figcaption>
+                                    <span><?= h($cap) ?></span>
+                                    <span class="ba-cap-actions">
+                                        <span class="cat-tag">Before &amp; After</span>
+                                        <button type="button" class="ba-expand-btn" aria-label="Expand before and after photo">Expand</button>
+                                    </span>
+                                </figcaption>
+                            </figure>
+                        <?php else: ?>
+                            <figure class="gallery-card" data-category="<?= h($cat) ?>" data-full="<?= h($fullUrl) ?>" data-caption="<?= h($cap) ?>" tabindex="0" role="button" aria-label="Zoom photo: <?= h($cap) ?>">
+                                <div class="gallery-card-img">
+                                    <img src="<?= h($thumbUrl) ?>" width="680" height="510" alt="<?= h($cap) ?>" loading="lazy">
+                                </div>
+                                <figcaption>
+                                    <span><?= h($cap) ?></span>
+                                    <span class="cat-tag"><?= h($catLabels[$cat] ?? ucfirst($cat)) ?></span>
+                                </figcaption>
+                            </figure>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                 </div>
             <?php else: ?>
@@ -509,10 +544,20 @@ $navLabels = [
     <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close photo">&times;</button>
     <div class="lightbox-inner">
         <img id="lightbox-img" src="" alt="">
+        <div id="lightbox-ba" class="ba-compare ba-compare-lg" style="--pos:50%" hidden>
+            <img id="lb-after-img" class="ba-after-img" src="" alt="" draggable="false">
+            <div class="ba-before-wrap">
+                <img id="lb-before-img" class="ba-before-img" src="" alt="" draggable="false">
+            </div>
+            <span class="ba-badge ba-badge-before">Before</span>
+            <span class="ba-badge ba-badge-after">After</span>
+            <div class="ba-divider" aria-hidden="true"><span class="ba-handle">&#9664;&#9654;</span></div>
+            <input type="range" class="ba-range" id="lb-ba-range" min="0" max="100" value="50" aria-label="Compare before and after full screen">
+        </div>
         <div class="lightbox-caption" id="lightbox-caption"></div>
     </div>
 </div>
 
-<script src="/assets/js/site.js?v=1" defer></script>
+<script src="/assets/js/site.js?v=2" defer></script>
 </body>
 </html>

@@ -116,6 +116,16 @@ function hydrate_invoice(array $row): array
     return $row;
 }
 
+function hydrate_photo(array $p): array
+{
+    $p['url'] = photo_url($p, false);
+    $p['thumb_url'] = photo_url($p, true);
+    $p['before_url'] = photo_before_url($p, false);
+    $p['before_thumb_url'] = photo_before_url($p, true);
+    $p['has_before'] = !empty($p['before_filename']);
+    return $p;
+}
+
 function recalc_invoice_paid(int $invoiceId): void
 {
     $inv = q('SELECT total, status, paid_at FROM invoices WHERE id = ?', [$invoiceId])->fetch();
@@ -1061,6 +1071,49 @@ try {
                 $visitTotal += $day['visit_count'];
             }
 
+            // 3. Unscheduled quotes & jobs (blank work_date) for scheduling queue at bottom of calendar
+            $unscheduled = [];
+            $unscheduledBookingIds = [];
+            $uQuotes = q("SELECT * FROM quotes WHERE TRIM(COALESCE(work_date, '')) = '' AND status != 'invoiced' ORDER BY created_at DESC, id DESC")->fetchAll();
+            foreach ($uQuotes as $uq) {
+                if (!empty($uq['booking_id'])) {
+                    $unscheduledBookingIds[(int)$uq['booking_id']] = true;
+                }
+                $unscheduled[] = [
+                    'source'         => 'quote',
+                    'id'             => (int)$uq['id'],
+                    'quote_id'       => (int)$uq['id'],
+                    'booking_id'     => $uq['booking_id'] ? (int)$uq['booking_id'] : null,
+                    'ref'            => $uq['quote_number'],
+                    'customer_name'  => $uq['customer_name'],
+                    'customer_phone' => $uq['customer_phone'],
+                    'customer_addr'  => $uq['customer_addr'],
+                    'job_title'      => $uq['job_title'] ?: 'Plastering Quote',
+                    'status'         => $uq['status'],
+                    'amount'         => (float)$uq['total'],
+                    'created_at'     => $uq['created_at'],
+                ];
+            }
+            $uBookings = q("SELECT * FROM bookings WHERE TRIM(COALESCE(work_date, '')) = '' AND status NOT IN ('completed','invoiced','paid','archived') ORDER BY created_at DESC, id DESC")->fetchAll();
+            foreach ($uBookings as $ub) {
+                $bid = (int)$ub['id'];
+                if (isset($unscheduledBookingIds[$bid])) continue;
+                $unscheduled[] = [
+                    'source'         => 'booking',
+                    'id'             => $bid,
+                    'quote_id'       => null,
+                    'booking_id'     => $bid,
+                    'ref'            => $ub['ref'],
+                    'customer_name'  => $ub['customer_name'],
+                    'customer_phone' => $ub['phone'],
+                    'customer_addr'  => trim($ub['address'] . ' ' . $ub['postcode']),
+                    'job_title'      => $ub['service_type'] ?: 'Plastering Job',
+                    'status'         => $ub['status'],
+                    'amount'         => (float)($ub['quoted_amount'] ?? 0),
+                    'created_at'     => $ub['created_at'],
+                ];
+            }
+
             json_out([
                 'month'                 => $month,
                 'first_day'             => $firstDay,
@@ -1071,6 +1124,7 @@ try {
                 'work_days_count'       => $workDays,
                 'visit_count'           => $visitTotal,
                 'days'                  => $days,
+                'unscheduled'           => $unscheduled,
             ]);
         }
 
@@ -1141,7 +1195,7 @@ try {
 
         if (preg_match('#^admin/bookings/(\d+)$#', $route, $m)) {
             $id = (int)$m[1];
-            if ($method === 'PUT' || $method === 'PATCH') {
+            if ($method === 'PUT' || $method === 'PATCH' || $method === 'POST') {
                 $booking = q('SELECT * FROM bookings WHERE id = ?', [$id])->fetch();
                 if (!$booking) json_out(['error' => 'Booking not found.'], 404);
                 $in = json_body();
@@ -1283,6 +1337,30 @@ try {
             q('UPDATE quotes SET status = ?, updated_at = ? WHERE id = ?', [$status, $now, $id]);
             if ($status === 'completed' && !empty($quote['booking_id'])) {
                 q("UPDATE bookings SET status = CASE WHEN status NOT IN ('invoiced','paid') THEN 'completed' ELSE status END, completed_at = COALESCE(completed_at, ?), updated_at = ? WHERE id = ?", [$now, $now, $quote['booking_id']]);
+            }
+            json_out(['ok' => true, 'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch())]);
+        }
+
+        if (preg_match('#^admin/quotes/(\d+)/schedule$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $quote = q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch();
+            if (!$quote) json_out(['error' => 'Quote not found.'], 404);
+            $in = json_body();
+            $workDate = trim((string)($in['work_date'] ?? ''));
+            $workEndDate = trim((string)($in['work_end_date'] ?? ''));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate)) {
+                json_out(['error' => 'Please pick a valid work start date.'], 422);
+            }
+            if ($workEndDate === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $workEndDate) || $workEndDate < $workDate) {
+                $workEndDate = $workDate;
+            }
+            $now = date('c');
+            q('UPDATE quotes SET work_date = ?, work_end_date = ?, updated_at = ? WHERE id = ?', [$workDate, $workEndDate, $now, $id]);
+            if (!empty($quote['booking_id'])) {
+                q(
+                    "UPDATE bookings SET work_date = ?, work_end_date = ?, quoted_amount = CASE WHEN quoted_amount <= 0 THEN ? ELSE quoted_amount END, status = CASE WHEN status IN ('new','visit_booked','quoted') THEN 'booked' ELSE status END, updated_at = ? WHERE id = ?",
+                    [$workDate, $workEndDate, (float)$quote['total'], $now, $quote['booking_id']]
+                );
             }
             json_out(['ok' => true, 'quote' => hydrate_quote(q('SELECT * FROM quotes WHERE id = ?', [$id])->fetch())]);
         }
@@ -1527,14 +1605,47 @@ try {
             json_out(['ok' => true, 'deleted_id' => $id]);
         }
 
-        // Gallery / Photos Manager (upload, hide/show, caption, DELETE)
+        // Gallery / Photos Manager (upload, before/after pairs, Google sync, hide/show, caption, DELETE)
         if ($route === 'admin/photos' && $method === 'GET') {
             $rows = q('SELECT * FROM photos ORDER BY sort_order DESC, id DESC')->fetchAll();
-            foreach ($rows as &$p) {
-                $p['url'] = photo_url($p, false);
-                $p['thumb_url'] = photo_url($p, true);
+            json_out(['photos' => array_map('hydrate_photo', $rows)]);
+        }
+
+        if ($route === 'admin/photos/before-after' && $method === 'POST') {
+            $destDir = PUBLIC_ROOT . '/uploads/gallery';
+            if (!is_dir($destDir)) @mkdir($destDir, 0775, true);
+            $beforeFile = $_FILES['before_photo'] ?? null;
+            $afterFile  = $_FILES['after_photo'] ?? null;
+            if (!$beforeFile || ($beforeFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                json_out(['error' => 'Please select a Before photo.'], 422);
             }
-            json_out(['photos' => $rows]);
+            if (!$afterFile || ($afterFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                json_out(['error' => 'Please select an After (completed work) photo.'], 422);
+            }
+            $category = trim((string)($_POST['category'] ?? 'skimming')) ?: 'skimming';
+            $caption  = trim((string)($_POST['caption'] ?? '')) ?: 'Before & after plastering transformation';
+            $stamp = date('YmdHis') . '-' . bin2hex(random_bytes(4));
+            $savedBefore = save_resized_image((string)$beforeFile['tmp_name'], $destDir, 'ba-before-' . $stamp, 1400, 680);
+            $savedAfter  = save_resized_image((string)$afterFile['tmp_name'], $destDir, 'ba-after-' . $stamp, 1400, 680);
+            if (!$savedBefore || !$savedAfter) {
+                if ($savedBefore) {
+                    @unlink($destDir . '/' . $savedBefore['filename']);
+                    @unlink($destDir . '/' . $savedBefore['thumb_file']);
+                }
+                if ($savedAfter) {
+                    @unlink($destDir . '/' . $savedAfter['filename']);
+                    @unlink($destDir . '/' . $savedAfter['thumb_file']);
+                }
+                json_out(['error' => 'Could not process uploaded images (use JPG, PNG, or WebP).'], 422);
+            }
+            $now = date('c');
+            q(
+                'INSERT INTO photos (filename, thumb_file, before_filename, before_thumb_file, storage_dir, caption, category, source, is_visible, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                [$savedAfter['filename'], $savedAfter['thumb_file'], $savedBefore['filename'], $savedBefore['thumb_file'], 'uploads/gallery', $caption, $category, 'upload', 80, $now]
+            );
+            $pid = (int)db()->lastInsertId();
+            $row = q('SELECT * FROM photos WHERE id = ?', [$pid])->fetch();
+            json_out(['ok' => true, 'photo' => hydrate_photo($row)], 201);
         }
 
         if ($route === 'admin/photos' && $method === 'POST') {
@@ -1563,9 +1674,7 @@ try {
                     );
                     $pid = (int)db()->lastInsertId();
                     $row = q('SELECT * FROM photos WHERE id = ?', [$pid])->fetch();
-                    $row['url'] = photo_url($row, false);
-                    $row['thumb_url'] = photo_url($row, true);
-                    $added[] = $row;
+                    $added[] = hydrate_photo($row);
                 }
             }
             if (empty($added)) json_out(['error' => 'Could not process uploaded images (use JPG, PNG, or WebP).'], 422);
@@ -1581,9 +1690,54 @@ try {
             json_out(['ok' => true, 'deleted' => count($samples)]);
         }
 
+        if (preg_match('#^admin/photos/(\d+)/before/delete$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+            if (!$p) json_out(['error' => 'Photo not found.'], 404);
+            delete_photo_before_files($p);
+            q("UPDATE photos SET before_filename = '', before_thumb_file = '' WHERE id = ?", [$id]);
+            json_out(['ok' => true, 'photo' => hydrate_photo(q('SELECT * FROM photos WHERE id = ?', [$id])->fetch())]);
+        }
+
+        if (preg_match('#^admin/photos/(\d+)/before$#', $route, $m)) {
+            $id = (int)$m[1];
+            $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+            if (!$p) json_out(['error' => 'Photo not found.'], 404);
+            if ($method === 'DELETE') {
+                delete_photo_before_files($p);
+                q("UPDATE photos SET before_filename = '', before_thumb_file = '' WHERE id = ?", [$id]);
+                json_out(['ok' => true, 'photo' => hydrate_photo(q('SELECT * FROM photos WHERE id = ?', [$id])->fetch())]);
+            }
+            if ($method === 'POST') {
+                $beforeFile = $_FILES['before_photo'] ?? null;
+                if (!$beforeFile || ($beforeFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                    json_out(['error' => 'Please select a Before photo to attach.'], 422);
+                }
+                $destDir = PUBLIC_ROOT . '/uploads/gallery';
+                if (!is_dir($destDir)) @mkdir($destDir, 0775, true);
+                $stamp = date('YmdHis') . '-' . bin2hex(random_bytes(4));
+                $savedBefore = save_resized_image((string)$beforeFile['tmp_name'], $destDir, 'ba-before-' . $stamp, 1400, 680);
+                if (!$savedBefore) {
+                    json_out(['error' => 'Could not process uploaded image (use JPG, PNG, or WebP).'], 422);
+                }
+                delete_photo_before_files($p);
+                q('UPDATE photos SET before_filename = ?, before_thumb_file = ? WHERE id = ?', [$savedBefore['filename'], $savedBefore['thumb_file'], $id]);
+                json_out(['ok' => true, 'photo' => hydrate_photo(q('SELECT * FROM photos WHERE id = ?', [$id])->fetch())]);
+            }
+        }
+
+        if (preg_match('#^admin/photos/(\d+)/delete$#', $route, $m) && $method === 'POST') {
+            $id = (int)$m[1];
+            $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
+            if (!$p) json_out(['error' => 'Photo not found.'], 404);
+            delete_photo_files($p);
+            q('DELETE FROM photos WHERE id = ?', [$id]);
+            json_out(['ok' => true, 'deleted_id' => $id]);
+        }
+
         if (preg_match('#^admin/photos/(\d+)$#', $route, $m)) {
             $id = (int)$m[1];
-            if ($method === 'PUT' || $method === 'PATCH') {
+            if ($method === 'PUT' || $method === 'PATCH' || $method === 'POST') {
                 $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
                 if (!$p) json_out(['error' => 'Photo not found.'], 404);
                 $in = json_body();
@@ -1598,9 +1752,7 @@ try {
                     ]
                 );
                 $row = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();
-                $row['url'] = photo_url($row, false);
-                $row['thumb_url'] = photo_url($row, true);
-                json_out(['ok' => true, 'photo' => $row]);
+                json_out(['ok' => true, 'photo' => hydrate_photo($row)]);
             }
             if ($method === 'DELETE') {
                 $p = q('SELECT * FROM photos WHERE id = ?', [$id])->fetch();

@@ -42,21 +42,53 @@ document.addEventListener('DOMContentLoaded', () => {
       filterBtns.forEach(b => b.classList.toggle('active', b === btn));
       galleryCards.forEach(card => {
         const cat = card.getAttribute('data-category');
-        card.classList.toggle('hidden', f !== 'all' && cat !== f);
+        const isBA = card.getAttribute('data-ba') === '1';
+        const match = f === 'all' || (f === 'before-after' ? isBA : cat === f);
+        card.classList.toggle('hidden', !match);
       });
     });
   });
 
-  // Accessible Lightbox
+  // Interactive Before & After comparison sliders
+  document.querySelectorAll('.ba-compare').forEach(wrap => {
+    const range = wrap.querySelector('.ba-range');
+    if (!range) return;
+    const syncPos = () => wrap.style.setProperty('--pos', `${range.value}%`);
+    range.addEventListener('input', syncPos);
+    range.addEventListener('change', syncPos);
+    syncPos();
+  });
+
+  // Accessible Lightbox (supports both single photo and Before & After slider)
   const lightbox = document.getElementById('lightbox');
   const lbImg = document.getElementById('lightbox-img');
+  const lbBa = document.getElementById('lightbox-ba');
+  const lbAfterImg = document.getElementById('lb-after-img');
+  const lbBeforeImg = document.getElementById('lb-before-img');
+  const lbBaRange = document.getElementById('lb-ba-range');
   const lbCap = document.getElementById('lightbox-caption');
   const lbClose = document.getElementById('lightbox-close');
 
   const openLightbox = card => {
-    if (!lightbox || !lbImg) return;
-    lbImg.src = card.getAttribute('data-full') || '';
-    lbImg.alt = card.getAttribute('data-caption') || '';
+    if (!lightbox) return;
+    const isBA = card.getAttribute('data-ba') === '1' && lbBa && lbAfterImg && lbBeforeImg;
+    if (isBA) {
+      if (lbImg) lbImg.hidden = true;
+      lbBa.hidden = false;
+      lbAfterImg.src = card.getAttribute('data-full') || '';
+      lbAfterImg.alt = 'After: ' + (card.getAttribute('data-caption') || '');
+      lbBeforeImg.src = card.getAttribute('data-before-full') || '';
+      lbBeforeImg.alt = 'Before: ' + (card.getAttribute('data-caption') || '');
+      if (lbBaRange) lbBaRange.value = '50';
+      lbBa.style.setProperty('--pos', '50%');
+    } else {
+      if (lbBa) lbBa.hidden = true;
+      if (lbImg) {
+        lbImg.hidden = false;
+        lbImg.src = card.getAttribute('data-full') || '';
+        lbImg.alt = card.getAttribute('data-caption') || '';
+      }
+    }
     if (lbCap) lbCap.textContent = card.getAttribute('data-caption') || '';
     lightbox.classList.add('open');
     document.body.style.overflow = 'hidden';
@@ -68,6 +100,12 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   galleryCards.forEach(card => {
+    const isBA = card.getAttribute('data-ba') === '1';
+    if (isBA) {
+      const expandBtn = card.querySelector('.ba-expand-btn');
+      if (expandBtn) expandBtn.addEventListener('click', e => { e.stopPropagation(); openLightbox(card); });
+      return;
+    }
     card.addEventListener('click', () => openLightbox(card));
     card.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') {

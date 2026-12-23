@@ -22,6 +22,8 @@ const state = {
   invoiceFilter: 'all',
   invoiceSearch: '',
   ratesSearch: '',
+  unscheduledFilter: 'all',
+  unscheduledSearch: '',
   bookings: [],
   quotes: [],
   invoices: [],
@@ -455,7 +457,7 @@ function openQuickAddModal() {
     `<div class="quick-add-grid">
       <button type="button" class="quick-add-tile" id="qa-job"><span>📋</span><strong>Book in a Job</strong><small>Schedule plastering work</small></button>
       <button type="button" class="quick-add-tile" id="qa-viewing"><span>👀</span><strong>Book in a Viewing</strong><small>Quote visit date &amp; time</small></button>
-      <button type="button" class="quick-add-tile" id="qa-quote"><span>📝</span><strong>New Quote</strong><small>With m&sup2; calc &amp; photos</small></button>
+      <button type="button" class="quick-add-tile" id="qa-quote"><span>📝</span><strong>New Quote</strong><small>With saved rates &amp; photos</small></button>
       <button type="button" class="quick-add-tile" id="qa-invoice"><span>💷</span><strong>New Invoice</strong><small>Numbered + bank details</small></button>
       <button type="button" class="quick-add-tile" id="qa-contact" style="grid-column:1/-1"><span>📱</span><strong>Add Contact from Phone</strong><small>Import straight from your phone contacts</small></button>
     </div>`,
@@ -747,7 +749,9 @@ async function renderCalendar(main) {
       <div class="stat-card"><small>Confirmed Work</small><strong>${money(data.month_confirmed_total)}</strong><span>Accepted &amp; booked in</span></div>
       <div class="stat-card"><small>Work Days</small><strong>${data.work_days_count}</strong><span>Days scheduled in ${esc(fmtMonthTitle(data.month).split(' ')[0])}</span></div>
       <div class="stat-card"><small>Viewings</small><strong>${data.visit_count}</strong><span>Requested &amp; booked</span></div>
-    </div>`;
+    </div>
+
+    <div class="panel" id="cal-unscheduled-panel"></div>`;
 
   document.getElementById('cal-prev').onclick = () => { state.calendarMonth = shiftMonth(state.calendarMonth, -1); state.selectedDate = `${state.calendarMonth}-01`; renderCalendar(main); };
   document.getElementById('cal-next').onclick = () => { state.calendarMonth = shiftMonth(state.calendarMonth, 1); state.selectedDate = `${state.calendarMonth}-01`; renderCalendar(main); };
@@ -766,10 +770,165 @@ async function renderCalendar(main) {
       main.querySelectorAll('.cal-cell.selected').forEach(c => c.classList.remove('selected'));
       btn.classList.add('selected');
       renderDayAgenda();
+      main.querySelectorAll('.unsch-start').forEach(inp => {
+        if (inp.dataset.touched !== '1') inp.value = state.selectedDate;
+      });
     };
   });
 
   renderDayAgenda();
+  renderUnscheduledQueue(main);
+}
+
+function renderUnscheduledQueue(main) {
+  const panel = document.getElementById('cal-unscheduled-panel');
+  if (!panel) return;
+  const all = Array.isArray(state.calendarData?.unscheduled) ? state.calendarData.unscheduled : [];
+
+  panel.innerHTML = `
+    <div class="unsch-head">
+      <div>
+        <h2 style="margin:0 0 2px">Unscheduled Quotes &amp; Jobs</h2>
+        <p style="margin:0;font-size:0.86rem;color:var(--ink-500)">Quotes and jobs saved without a work date appear here. Tap a date on the calendar above or pick a date below to schedule them.</p>
+      </div>
+      <span class="pill ${all.length ? 'pill-new' : 'pill-draft'}">${all.length} waiting for a date</span>
+    </div>
+    <div class="cust-controls" style="padding:12px 0 10px">
+      <div class="cust-control-row">
+        <input type="search" id="unsch-search" placeholder="Search unscheduled quote #, customer, or job…" value="${esc(state.unscheduledSearch)}">
+        <div class="slicer-chips" style="align-self:center">
+          <button type="button" class="slicer-chip ${state.unscheduledFilter === 'all' ? 'active' : ''}" data-ufilter="all">All</button>
+          <button type="button" class="slicer-chip ${state.unscheduledFilter === 'quote' ? 'active' : ''}" data-ufilter="quote">Quotes</button>
+          <button type="button" class="slicer-chip ${state.unscheduledFilter === 'booking' ? 'active' : ''}" data-ufilter="booking">Jobs</button>
+        </div>
+      </div>
+    </div>
+    <div class="job-list" id="unsch-list"></div>`;
+
+  const drawList = () => {
+    const wrap = document.getElementById('unsch-list');
+    if (!wrap) return;
+    const term = (state.unscheduledSearch || '').trim().toLowerCase();
+    const flt = state.unscheduledFilter || 'all';
+    const list = all.filter(it => {
+      if (flt !== 'all' && it.source !== flt) return false;
+      if (!term) return true;
+      return [it.ref, it.customer_name, it.job_title, it.customer_addr, it.customer_phone]
+        .some(v => String(v || '').toLowerCase().includes(term));
+    });
+
+    if (!list.length) {
+      wrap.innerHTML = `<div class="empty-state" style="padding:20px">${all.length ? 'No unscheduled quotes or jobs match your filter.' : 'All caught up — every quote and job has a work date on the calendar!'}</div>`;
+      return;
+    }
+
+    wrap.innerHTML = list.map((it, idx) => `
+      <div class="job-card unsch-card" data-unsch-idx="${idx}">
+        <div class="job-top">
+          <div style="min-width:0;flex:1">
+            <strong>${esc(it.customer_name)}</strong>
+            <span style="color:var(--ink-500);font-size:0.84rem"> &bull; ${esc(it.ref)}</span>
+            <div style="font-size:0.88rem;color:var(--green-900);font-weight:600;margin-top:2px">
+              ${it.source === 'quote' ? 'Quote: ' : 'Job: '}${esc(it.job_title || 'Plastering')}
+            </div>
+          </div>
+          <div style="text-align:right">
+            <span class="pill pill-${esc(it.status)}">${esc(statusLabel(it.status))}</span>
+            ${it.amount > 0 ? `<div style="font-weight:800;font-size:0.9rem;color:var(--green-950);margin-top:4px">${money(it.amount)}</div>` : ''}
+          </div>
+        </div>
+        ${(it.customer_phone || it.customer_addr) ? `
+          <div class="job-meta">
+            ${it.customer_phone ? `<span>&#9742; <a href="tel:${esc(cleanTel(it.customer_phone))}"><strong>${esc(it.customer_phone)}</strong></a></span>` : ''}
+            ${it.customer_addr ? `<span>&#128205; ${esc(it.customer_addr)}</span>` : ''}
+          </div>` : ''}
+        <div class="unsch-schedule-row">
+          <div class="field" style="margin:0">
+            <label>Start Date</label>
+            <input type="date" class="unsch-start" value="${esc(state.selectedDate)}">
+          </div>
+          <div class="field" style="margin:0">
+            <label>End Date (optional)</label>
+            <input type="date" class="unsch-end" value="">
+          </div>
+        </div>
+        <div class="job-actions">
+          <button type="button" class="btn btn-green btn-sm unsch-schedule-btn">Schedule onto Calendar</button>
+          <button type="button" class="btn btn-outline btn-sm unsch-edit-btn">Edit</button>
+        </div>
+      </div>`).join('');
+
+    wrap.querySelectorAll('.unsch-card').forEach(card => {
+      const it = list[Number(card.dataset.unschIdx)];
+      if (!it) return;
+      const startInp = card.querySelector('.unsch-start');
+      const endInp = card.querySelector('.unsch-end');
+      const schedBtn = card.querySelector('.unsch-schedule-btn');
+      const editBtn = card.querySelector('.unsch-edit-btn');
+
+      startInp.addEventListener('input', () => { startInp.dataset.touched = '1'; });
+      startInp.addEventListener('change', () => { startInp.dataset.touched = '1'; });
+
+      schedBtn.onclick = async () => {
+        const workDate = startInp.value;
+        const workEnd = endInp.value;
+        if (!workDate) return toast('Pick a start date first.');
+        schedBtn.disabled = true;
+        schedBtn.textContent = 'Scheduling…';
+        try {
+          if (it.source === 'quote') {
+            await api(`admin/quotes/${it.quote_id}/schedule`, {
+              method: 'POST',
+              body: { work_date: workDate, work_end_date: workEnd },
+            });
+          } else {
+            await api(`admin/bookings/${it.booking_id}`, {
+              method: 'POST',
+              body: { work_date: workDate, work_end_date: workEnd, status: 'booked' },
+            });
+          }
+          state.selectedDate = workDate;
+          state.calendarMonth = workDate.slice(0, 7);
+          toast(`Scheduled ${it.ref} onto ${workDate}!`);
+          renderCalendar(main);
+        } catch (e) {
+          toast(e.message);
+          schedBtn.disabled = false;
+          schedBtn.textContent = 'Schedule onto Calendar';
+        }
+      };
+
+      editBtn.onclick = async () => {
+        try {
+          if (it.source === 'quote') {
+            const qData = await api('admin/quotes');
+            state.quotes = qData.quotes || [];
+            const found = state.quotes.find(x => x.id === Number(it.quote_id));
+            if (found) openDocModal('quote', found);
+          } else {
+            const bData = await api('admin/bookings?status=all');
+            state.bookings = bData.bookings || [];
+            const found = state.bookings.find(x => x.id === Number(it.booking_id));
+            if (found) openEditBookingModal(found, () => renderCalendar(main));
+          }
+        } catch (e) { toast(e.message); }
+      };
+    });
+  };
+
+  document.getElementById('unsch-search')?.addEventListener('input', e => {
+    state.unscheduledSearch = e.target.value;
+    drawList();
+  });
+  panel.querySelectorAll('[data-ufilter]').forEach(btn => {
+    btn.onclick = () => {
+      state.unscheduledFilter = btn.dataset.ufilter;
+      panel.querySelectorAll('[data-ufilter]').forEach(b => b.classList.toggle('active', b === btn));
+      drawList();
+    };
+  });
+
+  drawList();
 }
 
 function renderDayAgenda() {
@@ -2014,7 +2173,7 @@ async function renderRates(main) {
     <div class="page-head">
       <div>
         <h1>Rates &amp; Price List</h1>
-        <p>Set your standard plastering, rendering, day, and m&sup2; rates. Used automatically in Quotes, Invoices, and the Room m&sup2; Calculator.</p>
+        <p>Set your standard plastering, rendering, day, and m&sup2; rates. Used automatically in Quotes and Invoices.</p>
       </div>
       <div class="head-actions">
         <button type="button" class="btn btn-green" id="rates-save-all-top">Save All Changes</button>
@@ -2137,20 +2296,6 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
       <div class="field"><label>Scheduled Work Date (shows on Calendar)</label><input id="doc-work-date" type="date" value="${esc(workDate)}"></div>
       <div class="field"><label>End Date (if multi-day job)</label><input id="doc-work-end" type="date" value="${esc(workEnd)}"></div>
     </div>` : ''}
-
-    <div class="calc-box">
-      <strong style="font-size:0.86rem">Room m&sup2; Calculator</strong> <span style="font-size:0.8rem;color:var(--ink-500)">(enter metres to add walls/ceiling line item)</span>
-      <div class="calc-grid">
-        <input id="c-len" type="number" step="0.1" placeholder="Length (m)">
-        <input id="c-wid" type="number" step="0.1" placeholder="Width (m)">
-        <input id="c-hgt" type="number" step="0.1" placeholder="Height (m)" value="2.4">
-        <input id="c-opn" type="number" step="0.5" placeholder="Doors/win m²" value="3">
-        <div style="display:flex;gap:4px">
-          <button type="button" class="btn btn-outline btn-sm" id="c-add-walls" style="flex:1">+ Walls</button>
-          <button type="button" class="btn btn-outline btn-sm" id="c-add-ceil" style="flex:1">+ Ceil</button>
-        </div>
-      </div>
-    </div>
 
     <div class="rates-toolbar">
       <label style="font-size:0.88rem;font-weight:800;color:var(--green-950)">Work Items &amp; Rates</label>
@@ -2504,27 +2649,6 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
     e.target.value = '';
   };
 
-  const findCalcRate = (needle, fallback) => {
-    const match = getPriceList().find(p => String(p.description || '').toLowerCase().includes(needle) && String(p.unit || '') === 'm²');
-    return match && Number(match.rate) > 0 ? Number(match.rate) : fallback;
-  };
-  document.getElementById('c-add-walls').onclick = () => {
-    const l = Number(document.getElementById('c-len').value) || 0;
-    const w = Number(document.getElementById('c-wid').value) || 0;
-    const h = Number(document.getElementById('c-hgt').value) || 2.4;
-    const op = Number(document.getElementById('c-opn').value) || 0;
-    const area = Math.max(0, Math.round((2 * (l + w) * h - op) * 10) / 10);
-    if (area <= 0) return toast('Enter length & width in metres first.');
-    addRow({ description: `Skim walls (${l}m × ${w}m × ${h}m room)`, qty: area, unit: 'm²', unit_rate: findCalcRate('skim walls', 10) });
-  };
-  document.getElementById('c-add-ceil').onclick = () => {
-    const l = Number(document.getElementById('c-len').value) || 0;
-    const w = Number(document.getElementById('c-wid').value) || 0;
-    const area = Math.round(l * w * 10) / 10;
-    if (area <= 0) return toast('Enter length & width in metres first.');
-    addRow({ description: `Skim ceiling (${l}m × ${w}m room)`, qty: area, unit: 'm²', unit_rate: findCalcRate('skim ceiling', 12) });
-  };
-
   const collectDocPayload = () => {
     const lineItems = [...itemsWrap.querySelectorAll('.line-row')].map(r => ({
       description: r.querySelector('.li-desc').value.trim(),
@@ -2612,7 +2736,11 @@ async function openDocModal(type, existing = null, fromBooking = null, prefillWo
         }
         toast(`${isQuote ? 'Quote' : 'Invoice'} saved & PDF downloaded!`);
       } else {
-        toast(`${isQuote ? 'Quote' : 'Invoice'} saved!`);
+        if (isQuote && !payload.work_date) {
+          toast('Quote saved! Schedule it anytime at the bottom of Calendar.');
+        } else {
+          toast(`${isQuote ? 'Quote' : 'Invoice'} saved!`);
+        }
       }
       closeModal();
       if (state.tab === 'calendar') {
@@ -3356,18 +3484,46 @@ async function renderGallery(main) {
   const data = await api('admin/photos');
   state.photos = data.photos || [];
   const sampleCount = state.photos.filter(p => p.source === 'sample').length;
+  const baCount = state.photos.filter(p => p.has_before).length;
 
   main.innerHTML = `
     <div class="page-head">
-      <div><h1>Gallery Photos</h1><p>Upload work photos, pull photos from your Google Business Profile, hide any you're unsure about, or permanently delete unwanted photos.</p></div>
+      <div>
+        <h1>Gallery Photos</h1>
+        <p>Upload interactive <strong>Before &amp; After</strong> sliders or standard work photos, pull from Google Business, hide, or delete any photo.${baCount > 0 ? ` <strong>${baCount}</strong> Before &amp; After slider(s) live.` : ''}</p>
+      </div>
       <div class="head-actions">
         <button class="btn btn-green" id="sync-google-photos-btn">Sync from Google Business</button>
         ${sampleCount > 0 ? `<button class="btn btn-danger" id="del-samples-btn">Delete ${sampleCount} Starter Sample(s)</button>` : ''}
       </div>
     </div>
 
+    <div class="panel ba-upload-panel">
+      <h2 style="margin-bottom:6px">Upload Before &amp; After Slider</h2>
+      <p style="font-size:0.86rem;color:var(--ink-500);margin:0 0 12px">Upload a Before photo and the finished After photo — customers can drag the slider straight across on your website to see the transformation.</p>
+      <form id="upload-ba-form">
+        <div class="form-row">
+          <div class="field"><label>Before Photo *</label><input type="file" name="before_photo" accept="image/*" required></div>
+          <div class="field"><label>After (Completed Work) Photo *</label><input type="file" name="after_photo" accept="image/*" required></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Category</label>
+            <select name="category">
+              <option value="skimming">Skimming</option>
+              <option value="ceilings">Ceilings</option>
+              <option value="rendering">Rendering</option>
+              <option value="renovations">Renovations</option>
+              <option value="repairs">Repairs</option>
+            </select>
+          </div>
+          <div class="field"><label>Caption (optional)</label><input type="text" name="caption" placeholder="e.g. Old Artex ceiling transformed to glass-smooth skim"></div>
+        </div>
+        <button type="submit" class="btn btn-green">Upload Before &amp; After Slider</button>
+      </form>
+    </div>
+
     <div class="panel">
-      <h2 style="margin-bottom:10px">Upload New Photos</h2>
+      <h2 style="margin-bottom:10px">Upload Single / Multiple Photos</h2>
       <form id="upload-photos-form" class="form-row-3" style="align-items:end">
         <div class="field" style="margin:0"><label>Select Photos (from phone or computer)</label><input type="file" name="photos[]" accept="image/*" multiple required></div>
         <div class="field" style="margin:0"><label>Category</label>
@@ -3387,24 +3543,54 @@ async function renderGallery(main) {
     <div class="photo-grid" id="photo-grid">
       ${state.photos.map(p => `
         <div class="photo-card ${p.is_visible ? '' : 'hidden-photo'}" data-pid="${p.id}">
-          <img src="${esc(p.thumb_url)}" alt="${esc(p.caption)}">
+          ${p.has_before ? `
+            <div class="admin-ba-wrap" style="--pos:50%">
+              <img class="ba-after-img" src="${esc(p.thumb_url)}" alt="After: ${esc(p.caption)}" draggable="false">
+              <div class="ba-before-wrap">
+                <img class="ba-before-img" src="${esc(p.before_thumb_url || p.before_url)}" alt="Before: ${esc(p.caption)}" draggable="false">
+              </div>
+              <span class="ba-badge ba-badge-before">Before</span>
+              <span class="ba-badge ba-badge-after">After</span>
+              <div class="ba-divider" aria-hidden="true"><span class="ba-handle">&#9664;&#9654;</span></div>
+              <input type="range" class="admin-ba-range" min="0" max="100" value="50" aria-label="Slide to compare before and after: ${esc(p.caption)}">
+            </div>
+          ` : `<img src="${esc(p.thumb_url)}" alt="${esc(p.caption)}">`}
           <div class="photo-card-body">
             <div class="photo-card-head">
-              <span class="pill ${p.source === 'sample' ? 'pill-sample' : (p.source === 'google' ? 'pill-google' : 'pill-draft')}">${p.source === 'sample' ? 'Starter Sample' : (p.source === 'google' ? 'Google' : 'Uploaded')}</span>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                ${p.has_before ? `<span class="pill pill-new">Before &amp; After</span>` : ''}
+                <span class="pill ${p.source === 'sample' ? 'pill-sample' : (p.source === 'google' ? 'pill-google' : 'pill-draft')}">${p.source === 'sample' ? 'Starter Sample' : (p.source === 'google' ? 'Google' : 'Uploaded')}</span>
+              </div>
               <span style="font-size:0.76rem;color:var(--ink-500)">${p.is_visible ? 'Live on site' : 'Hidden'}</span>
             </div>
             <input type="text" class="ph-cap" value="${esc(p.caption)}" aria-label="Photo caption">
             <select class="ph-cat" aria-label="Photo category">
               ${['skimming','ceilings','rendering','renovations','repairs'].map(c => `<option value="${c}" ${p.category === c ? 'selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}
             </select>
-            <div class="photo-card-actions">
-              <button class="btn btn-outline btn-sm ph-save">Save</button>
-              <button class="btn btn-outline btn-sm ph-toggle">${p.is_visible ? 'Hide' : 'Show'}</button>
-              <button class="btn btn-danger btn-sm ph-del">Delete</button>
+            <div class="photo-card-actions" style="flex-wrap:wrap">
+              <button type="button" class="btn btn-outline btn-sm ph-set-before" style="flex:1 1 100%">${p.has_before ? 'Replace Before Photo' : '+ Add Before Photo (Slider)'}</button>
+              ${p.has_before ? `<button type="button" class="btn btn-outline btn-sm ph-del-before" style="flex:1 1 100%">Remove Before Photo</button>` : ''}
+              <button type="button" class="btn btn-outline btn-sm ph-save">Save</button>
+              <button type="button" class="btn btn-outline btn-sm ph-toggle">${p.is_visible ? 'Hide' : 'Show'}</button>
+              <button type="button" class="btn btn-danger btn-sm ph-del">Delete</button>
             </div>
           </div>
-        </div>`).join('') || '<div class="panel empty-state" style="grid-column:1/-1">No photos yet — upload photos above or sync from Google Business!</div>'}
+        </div>`).join('') || '<div class="panel empty-state" style="grid-column:1/-1">No photos yet — upload a Before &amp; After slider or photos above, or sync from Google Business!</div>'}
     </div>`;
+
+  document.getElementById('upload-ba-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Uploading…';
+    try {
+      await api('admin/photos/before-after', { method: 'POST', body: new FormData(e.target) });
+      toast('Before & After slider added to your gallery!');
+      renderGallery(main);
+    } catch (ex) {
+      toast(ex.message);
+      btn.disabled = false; btn.textContent = 'Upload Before & After Slider';
+    }
+  });
 
   document.getElementById('upload-photos-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -3428,26 +3614,77 @@ async function renderGallery(main) {
     renderGallery(main);
   });
 
+  main.querySelectorAll('.admin-ba-wrap').forEach(wrap => {
+    const range = wrap.querySelector('.admin-ba-range');
+    if (!range) return;
+    const syncPos = () => wrap.style.setProperty('--pos', `${range.value}%`);
+    range.addEventListener('input', syncPos);
+    range.addEventListener('change', syncPos);
+    syncPos();
+  });
+
   main.querySelectorAll('.photo-card').forEach(card => {
     const id = card.dataset.pid;
+    const p = state.photos.find(x => x.id === Number(id));
+    card.querySelector('.ph-set-before').onclick = () => {
+      openModal(
+        p?.has_before ? 'Replace Before Photo' : 'Add Before Photo (Make Slider)',
+        `<p style="margin-top:0;font-size:0.9rem;color:var(--ink-700)">Upload a <strong>Before</strong> photo for <strong>${esc(p?.caption || 'this project')}</strong>. Customers on your website will be able to slide between Before and After.</p>
+         <form id="attach-before-form">
+           <div class="field" style="margin-bottom:0"><label>Before Photo *</label><input type="file" name="before_photo" accept="image/*" required></div>
+         </form>`,
+        `<button type="button" class="btn btn-outline" onclick="modalRoot.innerHTML=''">Cancel</button>
+         <button type="button" class="btn btn-green" id="attach-before-save">Save Before Photo</button>`,
+        true
+      );
+      document.getElementById('attach-before-save').onclick = async () => {
+        const btn = document.getElementById('attach-before-save');
+        const form = document.getElementById('attach-before-form');
+        const fileInp = form.querySelector('input[type="file"]');
+        if (!fileInp.files || !fileInp.files.length) return toast('Please choose a Before photo first.');
+        btn.disabled = true; btn.textContent = 'Uploading…';
+        try {
+          await api(`admin/photos/${id}/before`, { method: 'POST', body: new FormData(form) });
+          closeModal();
+          toast('Before & After slider updated!');
+          renderGallery(main);
+        } catch (ex) {
+          toast(ex.message);
+          btn.disabled = false; btn.textContent = 'Save Before Photo';
+        }
+      };
+    };
+    card.querySelector('.ph-del-before')?.addEventListener('click', async () => {
+      if (!confirm('Remove the Before photo from this card? (The finished After photo stays live.)')) return;
+      try {
+        await api(`admin/photos/${id}/before/delete`, { method: 'POST' });
+        toast('Before photo removed');
+        renderGallery(main);
+      } catch (ex) { toast(ex.message); }
+    });
     card.querySelector('.ph-save').onclick = async () => {
-      await api(`admin/photos/${id}`, {
-        method: 'PUT',
-        body: { caption: card.querySelector('.ph-cap').value, category: card.querySelector('.ph-cat').value },
-      });
-      toast('Photo updated!');
+      try {
+        await api(`admin/photos/${id}`, {
+          method: 'POST',
+          body: { caption: card.querySelector('.ph-cap').value, category: card.querySelector('.ph-cat').value },
+        });
+        toast('Photo updated!');
+      } catch (ex) { toast(ex.message); }
     };
     card.querySelector('.ph-toggle').onclick = async () => {
-      const p = state.photos.find(x => x.id === Number(id));
-      await api(`admin/photos/${id}`, { method: 'PUT', body: { is_visible: !p.is_visible } });
-      toast(p.is_visible ? 'Photo hidden from site' : 'Photo shown on site');
-      renderGallery(main);
+      try {
+        await api(`admin/photos/${id}`, { method: 'POST', body: { is_visible: !p.is_visible } });
+        toast(p.is_visible ? 'Photo hidden from site' : 'Photo shown on site');
+        renderGallery(main);
+      } catch (ex) { toast(ex.message); }
     };
     card.querySelector('.ph-del').onclick = async () => {
       if (!confirm('Permanently delete this photo from your website?')) return;
-      await api(`admin/photos/${id}`, { method: 'DELETE' });
-      toast('Photo deleted permanently');
-      renderGallery(main);
+      try {
+        await api(`admin/photos/${id}/delete`, { method: 'POST' });
+        toast('Photo deleted permanently');
+        renderGallery(main);
+      } catch (ex) { toast(ex.message); }
     };
   });
 }
@@ -3727,7 +3964,7 @@ async function renderSettings(main) {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div>
           <h2 style="margin:0 0 4px">Saved Rates &amp; Price List</h2>
-          <p style="font-size:0.86rem;color:var(--ink-500);margin:0"><strong>${(data.price_list || []).length}</strong> saved rate(s) configured for Quotes, Invoices, and the Room m&sup2; Calculator.</p>
+          <p style="font-size:0.86rem;color:var(--ink-500);margin:0"><strong>${(data.price_list || []).length}</strong> saved rate(s) configured for Quotes and Invoices.</p>
         </div>
         <button type="button" class="btn btn-primary" id="settings-open-rates-btn">Open Rates Section</button>
       </div>

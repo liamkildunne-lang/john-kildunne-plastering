@@ -100,6 +100,10 @@ function run_migrations(PDO $pdo): void
         'mfa_recovery_json' => "TEXT NOT NULL DEFAULT '[]'",
         'mfa_enabled_at'    => "TEXT",
     ]);
+    $ensureCols('photos', [
+        'before_filename'   => "TEXT NOT NULL DEFAULT ''",
+        'before_thumb_file' => "TEXT NOT NULL DEFAULT ''",
+    ]);
 }
 
 function upsert_customer(string $name, string $phone = '', string $email = '', string $address = '', string $postcode = ''): ?int
@@ -518,19 +522,49 @@ function photo_url(array $photo, bool $thumb = false): string
     return '/' . $dir . '/' . $file;
 }
 
+function photo_before_url(array $photo, bool $thumb = false): string
+{
+    $file = ($thumb && !empty($photo['before_thumb_file'])) ? (string)$photo['before_thumb_file'] : (string)($photo['before_filename'] ?? '');
+    if ($file === '') return '';
+    $safe = basename($file);
+    $dir = trim((string)($photo['storage_dir'] ?? 'uploads/gallery'), '/');
+    if (is_file(PUBLIC_ROOT . '/uploads/gallery/' . $safe)) {
+        return '/uploads/gallery/' . $safe;
+    }
+    return '/' . $dir . '/' . $safe;
+}
+
+function delete_photo_before_files(array $photo): void
+{
+    $dir = trim((string)($photo['storage_dir'] ?? 'uploads/gallery'), '/');
+    $dirs = array_unique(array_filter(['uploads/gallery', in_array($dir, ['uploads/gallery', 'assets/gallery'], true) ? $dir : '']));
+    $files = array_unique(array_filter([$photo['before_filename'] ?? '', $photo['before_thumb_file'] ?? '']));
+    foreach ($files as $f) {
+        $safe = basename((string)$f);
+        foreach ($dirs as $d) {
+            $full = PUBLIC_ROOT . '/' . $d . '/' . $safe;
+            if (is_file($full)) {
+                @unlink($full);
+            }
+        }
+    }
+}
+
 function delete_photo_files(array $photo): void
 {
     $dir = trim((string)($photo['storage_dir'] ?? 'uploads/gallery'), '/');
     // Only allow deleting from known safe gallery directories
-    if (!in_array($dir, ['uploads/gallery', 'assets/gallery'], true)) return;
-    $files = array_unique(array_filter([$photo['filename'] ?? '', $photo['thumb_file'] ?? '']));
-    foreach ($files as $f) {
-        $safe = basename($f);
-        $full = PUBLIC_ROOT . '/' . $dir . '/' . $safe;
-        if (is_file($full)) {
-            @unlink($full);
+    if (in_array($dir, ['uploads/gallery', 'assets/gallery'], true)) {
+        $files = array_unique(array_filter([$photo['filename'] ?? '', $photo['thumb_file'] ?? '']));
+        foreach ($files as $f) {
+            $safe = basename((string)$f);
+            $full = PUBLIC_ROOT . '/' . $dir . '/' . $safe;
+            if (is_file($full)) {
+                @unlink($full);
+            }
         }
     }
+    delete_photo_before_files($photo);
 }
 
 function default_faqs(): array

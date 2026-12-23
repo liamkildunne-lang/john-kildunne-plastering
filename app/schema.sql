@@ -168,17 +168,19 @@ CREATE TABLE IF NOT EXISTS price_list (
 );
 
 CREATE TABLE IF NOT EXISTS photos (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    filename      TEXT NOT NULL,
-    thumb_file    TEXT NOT NULL DEFAULT '',
-    storage_dir   TEXT NOT NULL DEFAULT 'uploads/gallery',
-    caption       TEXT NOT NULL DEFAULT '',
-    category      TEXT NOT NULL DEFAULT 'skimming',
-    source        TEXT NOT NULL DEFAULT 'upload',
-    external_id   TEXT NOT NULL DEFAULT '',
-    is_visible    INTEGER NOT NULL DEFAULT 1,
-    sort_order    INTEGER NOT NULL DEFAULT 0,
-    created_at    TEXT NOT NULL
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename          TEXT NOT NULL,
+    thumb_file        TEXT NOT NULL DEFAULT '',
+    before_filename   TEXT NOT NULL DEFAULT '',
+    before_thumb_file TEXT NOT NULL DEFAULT '',
+    storage_dir       TEXT NOT NULL DEFAULT 'uploads/gallery',
+    caption           TEXT NOT NULL DEFAULT '',
+    category          TEXT NOT NULL DEFAULT 'skimming',
+    source            TEXT NOT NULL DEFAULT 'upload',
+    external_id       TEXT NOT NULL DEFAULT '',
+    is_visible        INTEGER NOT NULL DEFAULT 1,
+    sort_order        INTEGER NOT NULL DEFAULT 0,
+    created_at        TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS reviews (
